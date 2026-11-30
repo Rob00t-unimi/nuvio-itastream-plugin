@@ -71,9 +71,6 @@ function titleSimilarity(a, b) {
     }
     var union = wa.length + wb.length - common;
     var jaccard = union > 0 ? common / union : 0;
-    if (na.indexOf(nb) !== -1 || nb.indexOf(na) !== -1) {
-        return Math.max(jaccard, 0.75);
-    }
     return jaccard;
 }
 
@@ -471,16 +468,24 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var scored = records.map(function(rec) {
             return { rec: rec, score: scoreAnimeRecord(rec, meta, type) };
         }).filter(function(item) {
-            return item.score >= 45;
+            return item.score >= 65;
         }).sort(function(a, b) {
             return b.score - a.score;
         });
 
+        if (scored.length === 0) return [];
+        var topRec = scored[0].rec;
+        var topNormTitle = normalizeText(topRec.title_eng || topRec.title || topRec.title_it || "");
+        var sameTitleRecords = scored.filter(function(item) {
+            var t = normalizeText(item.rec.title_eng || item.rec.title || item.rec.title_it || "");
+            return t === topNormTitle;
+        });
+
         var results = [];
-        var limit = Math.min(scored.length, 2);
+        var limit = Math.min(sameTitleRecords.length, 2);
         for (var i = 0; i < limit; i++) {
             try {
-                var resolved = await resolveAnimeEpisodeStream(host, scored[i].rec, type, season, episode);
+                var resolved = await resolveAnimeEpisodeStream(host, sameTitleRecords[i].rec, type, season, episode);
                 if (!resolved) continue;
 
                 var metrics = resolved.metrics;
