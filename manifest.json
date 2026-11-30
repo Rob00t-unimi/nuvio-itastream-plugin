@@ -1,0 +1,19 @@
+{
+  "name": "StreamingCommunity (Stream4Me)",
+  "version": "1.0.0",
+  "description": "Local NuvioTV plugin for StreamingCommunity using Stream4Me domain and resolver logic",
+  "author": "Rob00t-unimi",
+  "scrapers": [
+    {
+      "id": "streamingcommunity",
+      "name": "StreamingCommunity",
+      "description": "Resolves HLS streams from StreamingCommunity (vixcloud) using dynamic domain lookup from Stream4Me",
+      "version": "1.0.0",
+      "filename": "streamingcommunity.js",
+      "supportedTypes": ["movie", "tv"],
+      "enabled": true,
+      "contentLanguage": ["it"],
+      "formats": ["hls"]
+    }
+  ]
+}
