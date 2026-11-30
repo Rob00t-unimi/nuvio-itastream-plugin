@@ -8,6 +8,42 @@ var DEFAULT_SC_HOST = "https://streamingcommunityz.mov";
 var DEFAULT_SCWS_HOST = "https://vixcloud.cc";
 var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+var ISO_LANG_MAP = {
+    "ita": "ITA",
+    "it": "ITA",
+    "eng": "ENG",
+    "en": "ENG",
+    "spa": "SPA",
+    "es": "SPA",
+    "fre": "FRE",
+    "fra": "FRE",
+    "fr": "FRE",
+    "ger": "GER",
+    "deu": "GER",
+    "de": "GER",
+    "por": "POR",
+    "pt": "POR",
+    "jpn": "JPN",
+    "ja": "JPN",
+    "rus": "RUS",
+    "ru": "RUS",
+    "ukr": "UKR",
+    "uk": "UKR",
+    "dut": "DUT",
+    "nld": "DUT",
+    "nl": "DUT",
+    "gre": "GRE",
+    "ell": "GRE",
+    "el": "GRE"
+};
+
+function normalizeLangCode(rawLang) {
+    if (!rawLang) return null;
+    var base = String(rawLang).toLowerCase().trim().split(/[-_]/)[0];
+    if (!base) return null;
+    return ISO_LANG_MAP[base] || base.toUpperCase();
+}
+
 function decodeHtmlEntities(str) {
     if (!str) return "";
     return String(str)
@@ -303,6 +339,149 @@ function parseMasterPlaylistParams(paramsBlock) {
     return out;
 }
 
+function parseM3u8Attributes(line) {
+    var attrs = {};
+    var attrRegex = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+    var m;
+    while ((m = attrRegex.exec(line)) !== null) {
+        attrs[m[1]] = m[3] !== undefined ? m[3] : m[4];
+    }
+    return attrs;
+}
+
+function pushUnique(list, seen, value) {
+    if (value && !seen[value]) {
+        seen[value] = true;
+        list.push(value);
+    }
+}
+
+function parseM3u8Metadata(m3u8Text, fallbackCanPlayFHD) {
+    var audioLanguages = [];
+    var audioSeen = {};
+    var audioTrackCount = 0;
+
+    var subtitleLanguages = [];
+    var subtitleSeen = {};
+    var subtitleTrackCount = 0;
+
+    var maxHeight = 0;
+    var maxBandwidthBps = 0;
+    var renditionCount = 0;
+
+    if (m3u8Text && typeof m3u8Text === "string") {
+        var lines = m3u8Text.split(/\r?\n/);
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (!line) continue;
+
+            if (line.indexOf("#EXT-X-MEDIA:") === 0) {
+                var mediaAttrs = parseM3u8Attributes(line.slice(13));
+                var mediaType = String(mediaAttrs.TYPE || "").toUpperCase();
+                var langCode = normalizeLangCode(mediaAttrs.LANGUAGE || mediaAttrs.NAME);
+
+                if (mediaType === "AUDIO") {
+                    audioTrackCount++;
+                    pushUnique(audioLanguages, audioSeen, langCode);
+                } else if (mediaType === "SUBTITLES") {
+                    subtitleTrackCount++;
+                    pushUnique(subtitleLanguages, subtitleSeen, langCode);
+                }
+            } else if (line.indexOf("#EXT-X-STREAM-INF:") === 0) {
+                renditionCount++;
+                var streamAttrs = parseM3u8Attributes(line.slice(18));
+                var bw = parseInt(streamAttrs.BANDWIDTH || "0", 10);
+                if (!isNaN(bw) && bw > maxBandwidthBps) {
+                    maxBandwidthBps = bw;
+                }
+                if (streamAttrs.RESOLUTION) {
+                    var resParts = streamAttrs.RESOLUTION.split("x");
+                    var h = parseInt(resParts[1] || "0", 10);
+                    if (!isNaN(h) && h > maxHeight) {
+                        maxHeight = h;
+                    }
+                }
+            }
+        }
+    }
+
+    if (maxHeight <= 0) {
+        maxHeight = fallbackCanPlayFHD ? 1080 : 720;
+    }
+
+    var qualityLabel = maxHeight >= 2160 ? "4K" :
+        maxHeight >= 1080 ? "1080p" :
+        maxHeight >= 720 ? "720p" :
+        maxHeight >= 480 ? "480p" : (maxHeight + "p");
+
+    return {
+        maxHeight: maxHeight,
+        qualityLabel: qualityLabel,
+        maxBandwidthBps: maxBandwidthBps,
+        mbps: maxBandwidthBps > 0 ? (maxBandwidthBps / 1000000).toFixed(1) : null,
+        renditionCount: renditionCount,
+        audioLanguages: audioLanguages,
+        audioTrackCount: audioTrackCount,
+        isMultiAudio: audioTrackCount > 1 || audioLanguages.length > 1,
+        subtitleLanguages: subtitleLanguages,
+        subtitleTrackCount: subtitleTrackCount,
+        isMultiSub: subtitleTrackCount > 1 || subtitleLanguages.length > 1
+    };
+}
+
+/**
+ * Weighted stream importance scorer (0-1000 scale).
+ * Evaluates language alignment, video resolution, bitrate, multi-audio,
+ * multi-subtitle coverage, adaptive HLS support, and provider reliability.
+ */
+function computeStreamImportance(metrics, options) {
+    var opts = options || {};
+    var preferredLang = normalizeLangCode(opts.preferredLang || "ITA");
+    var providerWeight = typeof opts.providerWeight === "number" ? opts.providerWeight : 30;
+    var subItaFlag = !!opts.subItaFlag;
+
+    var hasPreferredAudio = metrics.audioLanguages.length > 0
+        ? metrics.audioLanguages.indexOf(preferredLang) !== -1
+        : !subItaFlag;
+    var hasPreferredSub = metrics.subtitleLanguages.indexOf(preferredLang) !== -1 || subItaFlag;
+
+    var languageScore = hasPreferredAudio ? 400 : (hasPreferredSub ? 180 : 0);
+
+    var h = metrics.maxHeight || 0;
+    var resolutionScore = h >= 2160 ? 300 :
+        h >= 1080 ? 240 :
+        h >= 720 ? 160 :
+        h >= 480 ? 80 : 30;
+
+    var mbps = metrics.maxBandwidthBps > 0 ? (metrics.maxBandwidthBps / 1000000) : 0;
+    var bitrateScore = Math.min(100, Math.round(mbps * 15));
+
+    var multiAudioScore = metrics.isMultiAudio
+        ? 40 + Math.min(30, Math.max(0, metrics.audioLanguages.length - 1) * 15)
+        : 0;
+
+    var subtitleScore = (hasPreferredSub ? 30 : 0) +
+        (metrics.isMultiSub ? 20 + Math.min(20, Math.max(0, metrics.subtitleLanguages.length - 1) * 4) : 0);
+
+    var streamTechScore = (metrics.renditionCount > 1 ? 30 : 15) + Math.min(30, Math.max(0, providerWeight));
+
+    var total = languageScore + resolutionScore + bitrateScore + multiAudioScore + subtitleScore + streamTechScore;
+
+    return {
+        score: total,
+        hasPreferredAudio: hasPreferredAudio,
+        hasPreferredSub: hasPreferredSub,
+        breakdown: {
+            language: languageScore,
+            resolution: resolutionScore,
+            bitrate: bitrateScore,
+            multiAudio: multiAudioScore,
+            subtitles: subtitleScore,
+            streamTech: streamTechScore
+        }
+    };
+}
+
 async function resolveVixcloudPlaylist(host, iframeUrl) {
     var iframeHtml = await fetchText(iframeUrl, { "Referer": host + "/" });
     var embedUrl = extractEmbedUrl(iframeHtml);
@@ -344,10 +523,53 @@ async function resolveVixcloudPlaylist(host, iframeUrl) {
     var qs = new URLSearchParams(merged).toString();
     var finalUrl = parsedPlaylist.origin + parsedPlaylist.pathname + (qs ? "?" + qs : "");
 
+    var m3u8Text = "";
+    try {
+        m3u8Text = await fetchText(finalUrl, { "Referer": parsedEmbed.origin + "/" });
+    } catch (e) {
+        console.warn("[StreamingCommunity] Master playlist inspection failed:", e.message || e);
+    }
+
+    var metrics = parseM3u8Metadata(m3u8Text, canPlayFHD);
+
     return {
         url: finalUrl,
         canPlayFHD: canPlayFHD,
-        embedOrigin: parsedEmbed.origin
+        embedOrigin: parsedEmbed.origin,
+        metrics: metrics
+    };
+}
+
+function formatStreamLabels(metrics, importance, isSubIta, displayName, epSuffix) {
+    var primaryLang = importance.hasPreferredAudio ? "ITA" : (isSubIta ? "Sub-ITA" : (metrics.audioLanguages[0] || "UNK"));
+
+    var nameTags = [primaryLang];
+    if (metrics.isMultiAudio) nameTags.push("Multi-Audio");
+    if (metrics.isMultiSub) nameTags.push("Multi-Sub");
+
+    var langDetails = [primaryLang];
+    if (metrics.isMultiAudio && metrics.audioLanguages.length > 0) {
+        langDetails.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
+    }
+    if (metrics.isMultiSub) {
+        langDetails.push("Multi-Sub (" + metrics.subtitleTrackCount + ")");
+    } else if (metrics.subtitleTrackCount === 1 && metrics.subtitleLanguages.length > 0) {
+        langDetails.push("Sub " + metrics.subtitleLanguages[0]);
+    }
+    if (metrics.mbps) {
+        langDetails.push(metrics.mbps + " Mbps");
+    }
+
+    var titleParts = [metrics.qualityLabel];
+    if (metrics.mbps) titleParts.push(metrics.mbps + " Mbps");
+    if (metrics.audioLanguages.length > 0) titleParts.push("Audio: " + metrics.audioLanguages.join("/"));
+    if (metrics.subtitleTrackCount > 0) titleParts.push("Sub: " + metrics.subtitleTrackCount);
+    titleParts.push("Score: " + importance.score);
+
+    return {
+        name: "StreamingCommunity [" + nameTags.join(" • ") + "]",
+        title: displayName + epSuffix + " (" + titleParts.join(" | ") + ")",
+        language: langDetails.join(" • ")
     };
 }
 
@@ -390,26 +612,39 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
         var stream = await resolveVixcloudPlaylist(host, iframeUrl);
         var isSubIta = Number(match.item.sub_ita || 0) === 1;
-        var langLabel = isSubIta ? "Sub-ITA" : "ITA";
-        var qualityLabel = stream.canPlayFHD ? "1080p" : "720p";
         var displayName = (match.detail && match.detail.name) || match.item.name || meta.title;
         var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
 
-        return [
+        var importance = computeStreamImportance(stream.metrics, {
+            preferredLang: "ITA",
+            subItaFlag: isSubIta,
+            providerWeight: 30
+        });
+
+        var labels = formatStreamLabels(stream.metrics, importance, isSubIta, displayName, epSuffix);
+
+        var results = [
             {
-                name: "StreamingCommunity [" + langLabel + "]",
-                title: displayName + epSuffix + " (" + qualityLabel + ")",
+                name: labels.name,
+                title: labels.title,
                 url: stream.url,
-                quality: qualityLabel,
-                language: langLabel,
+                quality: stream.metrics.qualityLabel,
+                language: labels.language,
                 provider: "StreamingCommunity",
                 type: "hls",
+                importanceScore: importance.score,
                 headers: {
                     "Referer": stream.embedOrigin + "/",
                     "User-Agent": USER_AGENT
                 }
             }
         ];
+
+        results.sort(function(a, b) {
+            return (b.importanceScore || 0) - (a.importanceScore || 0);
+        });
+
+        return results;
     } catch (err) {
         console.error("[StreamingCommunity] Stream resolution failed:", err && err.message ? err.message : err);
         return [];
@@ -417,7 +652,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-    module.exports = { getStreams: getStreams };
+    module.exports = {
+        getStreams: getStreams,
+        parseM3u8Metadata: parseM3u8Metadata,
+        computeStreamImportance: computeStreamImportance
+    };
 } else {
     globalThis.getStreams = getStreams;
 }
