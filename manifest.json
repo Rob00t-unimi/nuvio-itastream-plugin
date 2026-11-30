@@ -1,19 +1,44 @@
 {
-  "name": "StreamingCommunity (Stream4Me)",
-  "version": "1.1.0",
-  "description": "Local NuvioTV plugin for StreamingCommunity using Stream4Me domain and resolver logic",
+  "name": "Stream4Me Italian Providers",
+  "version": "1.2.0",
+  "description": "Local NuvioTV multi-provider plugin based on Stream4Me domain discovery, M3U8 inspection, and weighted stream importance scoring",
   "author": "Rob00t-unimi",
   "scrapers": [
     {
       "id": "streamingcommunity",
       "name": "StreamingCommunity",
-      "description": "Resolves HLS streams from StreamingCommunity (vixcloud) using dynamic domain lookup from Stream4Me",
-      "version": "1.1.0",
+      "description": "Resolves HLS streams from StreamingCommunity (VixCloud) with M3U8 audio/sub/bitrate analysis",
+      "version": "1.2.0",
       "filename": "streamingcommunity.js",
       "supportedTypes": ["movie", "tv"],
       "enabled": true,
       "contentLanguage": ["it"],
-      "formats": ["hls"]
+      "formats": ["hls"],
+      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128"
+    },
+    {
+      "id": "vixsrc",
+      "name": "VixSrc",
+      "description": "Resolves HLS streams directly by TMDB ID from VixSrc with M3U8 audio/sub/bitrate analysis",
+      "version": "1.2.0",
+      "filename": "providers/vixsrc.js",
+      "supportedTypes": ["movie", "tv"],
+      "enabled": true,
+      "contentLanguage": ["it"],
+      "formats": ["hls"],
+      "logo": "https://www.google.com/s2/favicons?domain=vixsrc.to&sz=128"
+    },
+    {
+      "id": "animeunity",
+      "name": "AnimeUnity",
+      "description": "Resolves ITA dub and Sub-ITA anime HLS streams from AnimeUnity (VixCloud)",
+      "version": "1.2.0",
+      "filename": "providers/animeunity.js",
+      "supportedTypes": ["movie", "tv"],
+      "enabled": true,
+      "contentLanguage": ["it"],
+      "formats": ["hls"],
+      "logo": "https://www.google.com/s2/favicons?domain=animeunity.cx&sz=128"
     }
   ]
 }
