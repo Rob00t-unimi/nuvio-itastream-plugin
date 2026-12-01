@@ -425,10 +425,6 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         primaryLang = audioPrimary || "UNK";
     }
 
-    var nameTags = [primaryLang];
-    if (metrics.isMultiAudio) nameTags.push("Multi-Audio");
-    if (metrics.isMultiSub) nameTags.push("Multi-Sub");
-
     var langDetails = [primaryLang];
     if (metrics.isMultiAudio && metrics.audioLanguages.length > 0) {
         langDetails.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
@@ -438,7 +434,9 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     } else if (metrics.subtitleTrackCount === 1 && metrics.subtitleLanguages.length > 0 && !subItaFlag) {
         langDetails.push("Sub " + metrics.subtitleLanguages[0]);
     }
-    if (metrics.mbps) langDetails.push(metrics.mbps + " Mbps");
+    if (importance.matchConfidence === "low") {
+        langDetails.push("Match: low");
+    }
 
     var titleParts = [metrics.qualityLabel];
     if (metrics.mbps) titleParts.push(metrics.mbps + " Mbps");
@@ -448,10 +446,11 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     titleParts.push("Score: " + importance.score);
 
     return {
-        name: providerName + " [" + nameTags.join(" • ") + "]",
+        name: providerName + " [" + String(type || "http").toUpperCase() + "]",
         title: (displayName ? (displayName + epSuffix + " ") : (epSuffix ? (epSuffix.trim() + " ") : "")) + "(" + titleParts.join(" | ") + ")",
         url: url,
         quality: metrics.qualityLabel,
+        size: metrics.mbps ? (metrics.mbps + " Mbps") : undefined,
         language: langDetails.join(" • "),
         provider: providerName,
         type: type,
@@ -1305,13 +1304,13 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
             if (isMultiAudio) langTag += " • Multi-Audio";
 
             var metaParts = [langTag];
-            if (qualityTagMatch) metaParts.push(qualityTagMatch[1].trim());
             if (codecMatch) metaParts.push(codecMatch[1].trim());
             if (audioMatch) metaParts.push(audioMatch[1].trim());
-            if (sizeStr) metaParts.push(sizeStr);
+
+            var sourceTag = qualityTagMatch ? (" [" + qualityTagMatch[1].trim() + "]") : "";
 
             torrentList.push({
-                name: "EasyJack [" + langTag + "]",
+                name: "Torrent • EasyJack" + sourceTag,
                 title: fname,
                 url: buildMagnetUri(st.infoHash, fname, st.sources),
                 infoHash: st.infoHash,

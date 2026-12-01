@@ -1,6 +1,6 @@
 {
   "name": "Stream4Me Italian Providers",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Unified NuvioTV plugin aggregating Stream4Me Italian providers and optional EasyStreams Addon HTTP/Torrent bridge with deduplication and HTTP-first ranking",
   "author": "Rob00t-unimi",
   "scrapers": [
@@ -8,7 +8,7 @@
       "id": "stream4me",
       "name": "Stream4Me",
       "description": "Runs Stream4Me direct providers and EasyStreams Addon bridge in parallel, deduplicates, and returns HTTP streams first (StreamingCommunity #1) followed by Torrents",
-      "version": "1.6.1",
+      "version": "1.6.2",
       "filename": "providers/stream4me.js",
       "supportedTypes": ["movie", "tv"],
       "enabled": true,
