@@ -8,12 +8,15 @@
  */
 
 var CHANNELS_JSON_URL = "https://raw.githubusercontent.com/Stream4me/addon/master/channels.json";
+var ADS_DOMAINS_JSON_URL = "https://raw.githubusercontent.com/realbestia1/domains/refs/heads/main/domains.json";
+var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e19897b8ae3d4a21";
 var DEFAULT_HOSTS = {
     streamingcommunity: "https://streamingcommunityz.mov",
     vixsrc: "https://vixsrc.to",
     animeunity: "https://animeunity.cx",
     animeworld: "https://www.animeworld.ac",
     animesaturn: "https://www.animesaturn.net",
+    altadefinizionestreaming: "https://altadefinizionestreaming.net",
     scws: "https://vixcloud.cc"
 };
 var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -1119,6 +1122,71 @@ async function scrapeAnimeSaturn(host, type, season, episode, meta) {
     return out;
 }
 
+// --- Provider 6: AltadefinizioneStreaming (TMDB API + CDN MP4) ---
+async function scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, meta) {
+    var baseUrl = DEFAULT_HOSTS.altadefinizionestreaming;
+    var cookie = DEFAULT_ADS_COOKIE;
+    try {
+        var dom = await fetchJson(ADS_DOMAINS_JSON_URL);
+        if (dom && dom.ADS) baseUrl = String(dom.ADS).trim().replace(/\/+$/, "");
+        if (dom && dom.ADS_COOKIE) cookie = String(dom.ADS_COOKIE).trim();
+    } catch (e) {}
+
+    var endpoint = type === "tv"
+        ? baseUrl + "/api/player-sources/tv/" + encodeURIComponent(String(tmdbId)) + "/" + season + "/" + episode
+        : baseUrl + "/api/player-sources/movie/" + encodeURIComponent(String(tmdbId));
+
+    var payload = await fetchJson(endpoint, { "Referer": baseUrl + "/", "Cookie": cookie });
+    var sources = (payload && Array.isArray(payload.sources)) ? payload.sources : [];
+    if (!sources.length) return [];
+
+    var filtered = sources.filter(function(s) {
+        return s && s.url && !/vixsrc\.to/i.test(String(s.url));
+    });
+    if (!filtered.length) return [];
+
+    var picked = null;
+    for (var i = 0; i < filtered.length; i++) {
+        if (String(filtered[i].provider || "").toLowerCase() === "cdn") {
+            picked = filtered[i];
+            break;
+        }
+    }
+    if (!picked) picked = filtered[0];
+
+    var qStr = String(picked.quality || "");
+    var h = /2160|4k/i.test(qStr) ? 2160 : (/1080/i.test(qStr) ? 1080 : (/480/i.test(qStr) ? 480 : 720));
+    var qLabel = h >= 2160 ? "4K" : (h >= 1080 ? "1080p" : (h >= 480 && h < 720 ? "480p" : "720p"));
+
+    var metrics = {
+        maxHeight: h,
+        qualityLabel: qLabel,
+        maxBandwidthBps: h >= 1080 ? 2500000 : 1500000,
+        mbps: null,
+        renditionCount: 1,
+        audioLanguages: ["ITA"],
+        audioTrackCount: 1,
+        isMultiAudio: false,
+        subtitleLanguages: [],
+        subtitleTrackCount: 0,
+        isMultiSub: false
+    };
+
+    var imp = computeStreamImportance(metrics, {
+        preferredLang: "ITA",
+        subItaFlag: false,
+        providerWeight: 26,
+        matchConfidence: "certain",
+        matchPenalty: 0
+    });
+
+    var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
+    return [buildResultEntry("AltadefinizioneStreaming", metrics, imp, false, meta.title || "", epSuffix, picked.url, /\.m3u8/i.test(picked.url) ? "hls" : "mp4", {
+        "Referer": baseUrl + "/",
+        "User-Agent": USER_AGENT
+    })];
+}
+
 async function getStreams(tmdbId, mediaType, season, episode) {
     if (!tmdbId) return [];
 
@@ -1136,7 +1204,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
         var tasks = [
             scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta),
-            scrapeVixSrc(hosts.vixsrc, tmdbId, type, season, episode)
+            scrapeVixSrc(hosts.vixsrc, tmdbId, type, season, episode),
+            scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, meta)
         ];
 
         if (meta.isAnimation) {
