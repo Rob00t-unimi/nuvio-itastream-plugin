@@ -7,6 +7,7 @@
  * Target runtime: NuvioTV QuickJS / NuvioMobile Hermes (fetch, URL, URLSearchParams, TMDB_API_KEY).
  */
 
+var ITASTREAM_MODE = (typeof ITASTREAM_MODE !== "undefined") ? ITASTREAM_MODE : "all";
 var CHANNELS_JSON_URL = "https://raw.githubusercontent.com/Stream4me/addon/master/channels.json";
 var ADS_DOMAINS_JSON_URL = "https://raw.githubusercontent.com/realbestia1/domains/refs/heads/main/domains.json";
 var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e19897b8ae3d4a21";
@@ -1388,16 +1389,19 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var hosts = results[1];
         if (!meta || !meta.title) return [];
 
-        var directTasks = [
-            scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta),
-            scrapeVixSrc(hosts.vixsrc, tmdbId, type, season, episode),
-            scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, meta)
-        ];
-
-        if (meta.isAnimation) {
-            directTasks.push(scrapeAnimeUnity(hosts.animeunity, type, season, episode, meta));
-            directTasks.push(scrapeAnimeWorld(hosts.animeworld, type, season, episode, meta));
-            directTasks.push(scrapeAnimeSaturn(hosts.animesaturn, type, season, episode, meta));
+        var mode = String(ITASTREAM_MODE || "all").toLowerCase();
+        var directTasks = [];
+        if (mode === "top") {
+            directTasks.push(scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta));
+        } else if (mode === "http" || mode === "all") {
+            directTasks.push(scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta));
+            directTasks.push(scrapeVixSrc(hosts.vixsrc, tmdbId, type, season, episode));
+            directTasks.push(scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, meta));
+            if (meta.isAnimation) {
+                directTasks.push(scrapeAnimeUnity(hosts.animeunity, type, season, episode, meta));
+                directTasks.push(scrapeAnimeWorld(hosts.animeworld, type, season, episode, meta));
+                directTasks.push(scrapeAnimeSaturn(hosts.animesaturn, type, season, episode, meta));
+            }
         }
 
         var addonPromise = fetchEasyStreamsAddon(tmdbId, type, season, episode, meta);
@@ -1466,34 +1470,39 @@ async function getStreams(tmdbId, mediaType, season, episode) {
 
         var finalOutput = [];
 
-        // Tab 1: 01 • Top (StreamingCommunity #1 + first Torrent #2)
-        var scFirst = null;
-        for (var si = 0; si < httpStreams.length; si++) {
-            if ((httpStreams[si].sourceProvider || "") === "StreamingCommunity") {
-                scFirst = httpStreams[si];
-                break;
+        if (mode === "top" || mode === "all") {
+            var scFirst = null;
+            for (var si = 0; si < httpStreams.length; si++) {
+                if ((httpStreams[si].sourceProvider || "") === "StreamingCommunity") {
+                    scFirst = httpStreams[si];
+                    break;
+                }
+            }
+            if (scFirst) {
+                finalOutput.push(cloneEntry(scFirst, "ItaStream", "01 • " + scFirst.name));
+            }
+            if (torrentStreams.length > 0) {
+                var firstTor = torrentStreams[0];
+                var firstTorClean = firstTor.name.replace(/^Torrent\s*•\s*/i, "");
+                finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • Torrent • " + firstTorClean));
             }
         }
-        if (scFirst) {
-            finalOutput.push(cloneEntry(scFirst, "ItaStream", "01 • " + scFirst.name));
-        }
-        if (torrentStreams.length > 0) {
-            var firstTor = torrentStreams[0];
-            var firstTorClean = firstTor.name.replace(/^Torrent\s*•\s*/i, "");
-            finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • Torrent • " + firstTorClean));
+
+        if (mode === "torrent" || mode === "all") {
+            for (var ti = 0; ti < torrentStreams.length; ti++) {
+                var tPad = String(ti + 1).padStart(2, "0");
+                var tClean = torrentStreams[ti].name.replace(/^Torrent\s*•\s*/i, "");
+                var tPrefix = mode === "all" ? ("[1-TOR " + tPad + "] ") : ("[" + tPad + "] ");
+                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tClean));
+            }
         }
 
-        // Group 2: All Torrents in EasyStreams order
-        for (var ti = 0; ti < torrentStreams.length; ti++) {
-            var tPad = String(ti + 1).padStart(2, "0");
-            var tClean = torrentStreams[ti].name.replace(/^Torrent\s*•\s*/i, "");
-            finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", "[1-TOR " + tPad + "] " + tClean));
-        }
-
-        // Group 3: All HTTP streams in scored order
-        for (var hi = 0; hi < httpStreams.length; hi++) {
-            var hPad = String(hi + 1).padStart(2, "0");
-            finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", "[2-HTTP " + hPad + "] " + httpStreams[hi].name));
+        if (mode === "http" || mode === "all") {
+            for (var hi = 0; hi < httpStreams.length; hi++) {
+                var hPad = String(hi + 1).padStart(2, "0");
+                var hPrefix = mode === "all" ? ("[2-HTTP " + hPad + "] ") : ("[" + hPad + "] ");
+                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", hPrefix + httpStreams[hi].name));
+            }
         }
 
         return finalOutput;
