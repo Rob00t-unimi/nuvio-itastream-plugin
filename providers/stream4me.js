@@ -13,6 +13,60 @@ var ADS_DOMAINS_JSON_URL = "https://raw.githubusercontent.com/realbestia1/domain
 var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e19897b8ae3d4a21";
 var DEFAULT_EASYSTREAMS_URL = "https://easystreams.realbestia.com/eyJzdHJlYW1QcmVmZXJlbmNlIjoidG9ycmVudCIsImRpc2FibGVkUHJvdmlkZXJzIjoidmlkeGdvLGFsdGFkZWZpbml6aW9uZXN0cmVhbWluZyxhbmltZXVuaXR5LHN0cmVhbWluZ2NvbW11bml0eSx2aWRmYXN0LGNpbmVqb3lkdWFsIiwiZWFzeUphY2tMYW5ndWFnZSI6IklUQSxFTkciLCJlYXN5SmFja1NvcnRPcmRlciI6WyJsYW5ndWFnZSIsInJlc29sdXRpb24iLCJxdWFsaXR5IiwiZW5jb2RlIiwiYXVkaW9UYWciLCJhdWRpb0NoYW5uZWwiLCJzaXplIl0sImVhc3lKYWNrUHJlZmVycmVkT3JkZXIiOnsicmVzb2x1dGlvbiI6WyIyMTYwUCIsIjE0NDBQIiwiMTA4MFAiLCI3MjBQIiwiNTc2UCIsIjQ4MFAiLCIzNjBQIiwiMjQwUCIsIlVOS05PV04iXSwicXVhbGl0eSI6WyJCTFVSQVktUkVNVVgiLCJCTFVSQVkiLCJXRUItREwiLCJXRUJSSVAiLCJIRFJJUCIsIkhDLUhELVJJUCIsIkRWRC1SRU1VWCIsIkRWRFJJUCIsIkhEVFYiLCJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVU5LTk9XTiJdLCJhdWRpb1RhZyI6WyJBVE1PUyIsIkREKyIsIkREIiwiRFRTOlgiLCJEVFMtSEQtTUEiLCJEVFMtSEQiLCJEVFMtRVMiLCJEVFMiLCJUUlVFSEQiLCJQQ00iLCJPUFVTIiwiRkxBQyIsIkFBQyIsIkUtQUMtMyIsIkFDLTMiLCJVTktOT1dOIl0sImF1ZGlvQ2hhbm5lbCI6WyI3LjEiLCI2LjEiLCI1LjEiLCIyLjEiLCIyLjAiLCJTVEVSRU8iLCJNT05PIiwiVU5LTk9XTiJdLCJlbmNvZGUiOlsiSEVWQyIsIkgyNjUiLCJYMjY1IiwiQVZDIiwiSDI2NCIsIlgyNjQiLCJBVjEiLCJYVklEIiwiVkMtMSIsIkRJVlgiLCJNUEVHLTQiLCJVTktOT1dOIl19LCJlYXN5SmFja01heFBlclJlc29sdXRpb24iOiI1IiwiZWFzeUphY2tNYXhNb3ZpZVNpemVHYiI6IjQwIiwiZWFzeUphY2tNYXhTZXJpZXNTaXplR2IiOiIxNSIsImVhc3lKYWNrRGlzYWJsZWRSZXNvbHV0aW9ucyI6WyIzNjBQIiwiMjQwUCJdLCJlYXN5SmFja0Rpc2FibGVkUXVhbGl0eVRhZ3MiOlsiQ0FNIiwiVFMiLCJUQyIsIlNDUiJdfQ/manifest.json";
 var EASYSTREAMS_TIMEOUT_MS = 5000;
+var BANDWIDTH_TEST_URL = "https://speed.cloudflare.com/__down?bytes=500000";
+var BANDWIDTH_TIMEOUT_MS = 2200;
+var BANDWIDTH_CACHE_TTL_MS = 5 * 60 * 1000;
+var _cachedBandwidthMbps = null;
+var _cachedBandwidthAt = 0;
+var _bandwidthInFlight = null;
+
+async function estimateCurrentBandwidthMbps() {
+    var now = Date.now();
+    if (_cachedBandwidthMbps !== null && (now - _cachedBandwidthAt) < BANDWIDTH_CACHE_TTL_MS) {
+        return _cachedBandwidthMbps;
+    }
+    if (_bandwidthInFlight) return _bandwidthInFlight;
+
+    _bandwidthInFlight = (async function() {
+        var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var timer = controller ? setTimeout(function() { controller.abort(); }, BANDWIDTH_TIMEOUT_MS) : null;
+        try {
+            var t0 = Date.now();
+            var res = await fetch(BANDWIDTH_TEST_URL, {
+                method: "GET",
+                headers: { "Cache-Control": "no-cache" },
+                signal: controller ? controller.signal : undefined
+            });
+            if (!res || !res.ok) return _cachedBandwidthMbps;
+            var tHeaders = Date.now();
+            var byteLen = 0;
+            if (typeof res.arrayBuffer === "function") {
+                var buf = await res.arrayBuffer();
+                byteLen = buf ? buf.byteLength : 0;
+            } else {
+                var txt = await res.text();
+                byteLen = txt ? txt.length : 0;
+            }
+            var tEnd = Date.now();
+            if (byteLen <= 0) return _cachedBandwidthMbps;
+            var dlMs = tEnd - tHeaders;
+            if (dlMs < 15) dlMs = Math.max(15, tEnd - t0);
+            var mbps = (byteLen * 8) / (dlMs / 1000) / 1000000;
+            if (isFinite(mbps) && mbps > 0) {
+                _cachedBandwidthMbps = Number(mbps.toFixed(1));
+                _cachedBandwidthAt = Date.now();
+            }
+            return _cachedBandwidthMbps;
+        } catch (e) {
+            return _cachedBandwidthMbps;
+        } finally {
+            if (timer) clearTimeout(timer);
+            _bandwidthInFlight = null;
+        }
+    })();
+
+    return _bandwidthInFlight;
+}
 var DEFAULT_HOSTS = {
     streamingcommunity: "https://streamingcommunityz.mov",
     vixsrc: "https://vixsrc.to",
@@ -457,6 +511,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         url: url,
         quality: metrics.qualityLabel,
         _hideQualityInCard: true,
+        _estimatedMbps: metrics.mbps ? parseFloat(metrics.mbps) : null,
         language: subtitleLines.join("\n"),
         provider: "ItaStream",
         sourceProvider: providerName,
@@ -1243,6 +1298,19 @@ function formatBytesToSize(bytes) {
     return mb.toFixed(0) + " MB";
 }
 
+function parseSizeToBytes(sizeStr) {
+    if (!sizeStr) return 0;
+    var m = String(sizeStr).match(/([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB|KB)/i);
+    if (!m) return 0;
+    var val = parseFloat(m[1]);
+    var unit = m[2].toUpperCase();
+    if (unit === "TB") return val * 1024 * 1024 * 1024 * 1024;
+    if (unit === "GB") return val * 1024 * 1024 * 1024;
+    if (unit === "MB") return val * 1024 * 1024;
+    if (unit === "KB") return val * 1024;
+    return 0;
+}
+
 function buildMagnetUri(infoHash, title, sources) {
     var uri = "magnet:?xt=urn:btih:" + encodeURIComponent(infoHash);
     if (title) uri += "&dn=" + encodeURIComponent(title);
@@ -1326,6 +1394,16 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
             if (codecMatch) torRow3.push(codecMatch[1].trim());
             if (audioMatch) torRow3.push(audioMatch[1].trim());
 
+            var sizeBytes = (st.behaviorHints && st.behaviorHints.videoSize)
+                ? Number(st.behaviorHints.videoSize)
+                : parseSizeToBytes(sizeStr);
+            var torEstimatedMbps = (sizeBytes > 0 && meta && meta.runtime > 0)
+                ? ((sizeBytes * 8) / (meta.runtime * 60 * 1000000))
+                : null;
+            if (torEstimatedMbps && isFinite(torEstimatedMbps) && torEstimatedMbps > 0) {
+                torRow3.push("~" + torEstimatedMbps.toFixed(1) + " Mbps");
+            }
+
             var torSubtitle = [];
             if (torRow2.length > 0) torSubtitle.push(torRow2.join(" • "));
             if (torRow3.length > 0) torSubtitle.push(torRow3.join(" • "));
@@ -1337,6 +1415,7 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
                 infoHash: st.infoHash,
                 quality: q.label,
                 _hideQualityInCard: true,
+                _estimatedMbps: (torEstimatedMbps && isFinite(torEstimatedMbps) && torEstimatedMbps > 0) ? Number(torEstimatedMbps.toFixed(1)) : null,
                 language: torSubtitle.join("\n"),
                 provider: "ItaStream",
                 sourceProvider: "Torrent",
@@ -1424,8 +1503,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         var addonPromise = fetchEasyStreamsAddon(tmdbId, type, season, episode, meta);
+        var bwPromise = estimateCurrentBandwidthMbps();
         var settled = await Promise.allSettled(directTasks);
         var addonData = await addonPromise;
+        var userBandwidthMbps = await bwPromise;
 
         var httpStreams = [];
         var seenUrls = {};
@@ -1478,15 +1559,30 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             }
         }
 
-        function cloneEntry(obj, newProvider, newName) {
+        function cloneEntry(obj, newProvider, newName, isFirstCard) {
             var copy = {};
             var keys = Object.keys(obj);
             for (var ki = 0; ki < keys.length; ki++) copy[keys[ki]] = obj[keys[ki]];
+            var streamMbps = (typeof copy._estimatedMbps === "number" && !isNaN(copy._estimatedMbps)) ? copy._estimatedMbps : null;
+            delete copy._estimatedMbps;
             copy.provider = newProvider;
             copy.name = newName;
             if (copy._hideQualityInCard) {
                 delete copy.quality;
                 delete copy._hideQualityInCard;
+            }
+            if (userBandwidthMbps && userBandwidthMbps > 0) {
+                var bwTag = "rete ~" + userBandwidthMbps.toFixed(1) + " Mbps";
+                var langStr = String(copy.language || "");
+                if (streamMbps !== null) {
+                    var suffix = streamMbps > (userBandwidthMbps * 0.85)
+                        ? (" \u26A0\uFE0F (" + bwTag + ")")
+                        : (" (" + bwTag + ")");
+                    copy.language = langStr ? (langStr + suffix) : suffix.trim();
+                } else if (isFirstCard) {
+                    var fallbackBw = "Rete ~" + userBandwidthMbps.toFixed(1) + " Mbps";
+                    copy.language = langStr ? (langStr + " • " + fallbackBw) : fallbackBw;
+                }
             }
             return copy;
         }
@@ -1508,11 +1604,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 }
             }
             if (scFirst) {
-                finalOutput.push(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name));
+                finalOutput.push(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name, finalOutput.length === 0));
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
-                finalOutput.push(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name));
+                finalOutput.push(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name, finalOutput.length === 0));
             }
         }
 
@@ -1522,14 +1618,14 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var tName = mode === "torrent"
                     ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
                     : torrentStreams[ti].name;
-                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName));
+                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName, finalOutput.length === 0));
             }
         }
 
         if (mode === "http" || mode === "all") {
             var httpOffset = mode === "all" ? (torrentStreams.length + 2) : 0;
             for (var hi = 0; hi < httpStreams.length; hi++) {
-                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + hi) + httpStreams[hi].name));
+                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + hi) + httpStreams[hi].name, finalOutput.length === 0));
             }
         }
 
