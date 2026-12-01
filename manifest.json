@@ -6,7 +6,7 @@
   "scrapers": [
     {
       "id": "stream4me",
-      "name": "Stream4Me (All-in-One Ranked)",
+      "name": "Stream4Me",
       "description": "Runs StreamingCommunity, VixSrc, AltadefinizioneStreaming, AnimeUnity, AnimeWorld, and AnimeSaturn in parallel and sorts all streams globally by importanceScore",
       "version": "1.5.0",
       "filename": "providers/stream4me.js",

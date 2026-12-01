@@ -15,7 +15,7 @@ Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/
    ```text
    https://raw.githubusercontent.com/Rob00t-unimi/nuvio-streamingcommunity-plugin/main/manifest.json
    ```
-3. Keep **Stream4Me (All-in-One Ranked)** enabled.
+3. Keep **Stream4Me** enabled.
 
 ## Scoring Criteria
 
