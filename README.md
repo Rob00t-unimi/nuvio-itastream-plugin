@@ -1,4 +1,4 @@
-# NuvioTV Stream4Me Italian Providers
+# ItaStream (NuvioTV Italian Providers)
 
 Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/NuvioTV) and NuvioMobile, combining Stream4Me direct scrapers with an optional EasyStreams Addon bridge (HTTP + Torrent), deduplication, and deterministic HTTP-first ordering.
 
@@ -17,7 +17,7 @@ Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/
    ```text
    https://raw.githubusercontent.com/Rob00t-unimi/nuvio-streamingcommunity-plugin/main/manifest.json
    ```
-3. Keep **Stream4Me** enabled (and disable any standalone EasyStreams Addon in Nuvio to avoid duplicate results).
+3. Keep **ItaStream** enabled (and disable any standalone EasyStreams Addon in Nuvio to avoid duplicate results).
 
 ## Scoring Criteria
 

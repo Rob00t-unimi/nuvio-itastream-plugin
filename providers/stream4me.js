@@ -452,7 +452,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         quality: metrics.qualityLabel,
         size: metrics.mbps ? (metrics.mbps + " Mbps") : undefined,
         language: langDetails.join(" • "),
-        provider: "Stream4Me",
+        provider: "ItaStream",
         sourceProvider: providerName,
         type: type,
         importanceScore: importance.score,
@@ -1318,7 +1318,7 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
                 quality: q.label,
                 size: sizeStr,
                 language: metaParts.join(" • "),
-                provider: "Stream4Me",
+                provider: "ItaStream",
                 sourceProvider: "EasyJack",
                 type: "torrent",
                 behaviorHints: st.behaviorHints || undefined
