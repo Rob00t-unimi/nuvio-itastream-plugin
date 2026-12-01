@@ -13,6 +13,7 @@ var DEFAULT_HOSTS = {
     vixsrc: "https://vixsrc.to",
     animeunity: "https://animeunity.cx",
     animeworld: "https://www.animeworld.ac",
+    animesaturn: "https://www.animesaturn.net",
     scws: "https://vixcloud.cc"
 };
 var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -159,7 +160,8 @@ async function getChannelsConfig() {
         streamingcommunity: DEFAULT_HOSTS.streamingcommunity,
         vixsrc: DEFAULT_HOSTS.vixsrc,
         animeunity: DEFAULT_HOSTS.animeunity,
-        animeworld: DEFAULT_HOSTS.animeworld
+        animeworld: DEFAULT_HOSTS.animeworld,
+        animesaturn: DEFAULT_HOSTS.animesaturn
     };
     try {
         var data = await fetchJson(CHANNELS_JSON_URL);
@@ -168,6 +170,7 @@ async function getChannelsConfig() {
         if (direct.vixsrc) hosts.vixsrc = String(direct.vixsrc).replace(/\/+$/, "");
         if (direct.animeunity) hosts.animeunity = String(direct.animeunity).replace(/\/+$/, "");
         if (direct.animeworld) hosts.animeworld = String(direct.animeworld).replace(/\/+$/, "");
+        if (direct.animesaturn) hosts.animesaturn = String(direct.animesaturn).replace(/\/+$/, "");
     } catch (e) {
         console.warn("[Stream4Me] channels.json fetch failed, using defaults:", e.message || e);
     }
@@ -404,6 +407,96 @@ async function resolveVixCloudEmbed(embedUrl, refererUrl) {
         embedOrigin: parsedEmbed.origin,
         metrics: parseM3u8Metadata(m3u8Text, canPlayFHD)
     };
+}
+
+// --- Hoster Resolver Engine (Packer, SuperVideo, Dropload, MixDrop, Streamtape) ---
+function unpackPacker(html) {
+    if (!html) return "";
+    var out = "";
+    var packerRegex = /eval\(function\(p,a,c,k,e,[dr]\)\{[\s\S]*?\}\('([\s\S]*?)',\s*(\d+)\s*,\s*(\d+)\s*,\s*'([\s\S]*?)'\.split\('\|'\)/g;
+    var m;
+    while ((m = packerRegex.exec(html)) !== null) {
+        var p = m[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\");
+        var a = parseInt(m[2], 10);
+        var c = parseInt(m[3], 10);
+        var k = m[4].split("|");
+        var encodeBase = function(num, radix) {
+            var chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            if (num === 0) return "0";
+            var res = "";
+            while (num > 0) {
+                res = chars.charAt(num % radix) + res;
+                num = Math.floor(num / radix);
+            }
+            return res;
+        };
+        var dict = {};
+        while (c--) {
+            var key = a <= 36 ? c.toString(a) : encodeBase(c, a);
+            dict[key] = k[c] || key;
+        }
+        out += "\n" + p.replace(/\b\w+\b/g, function(word) {
+            return dict[word] !== undefined ? dict[word] : word;
+        });
+    }
+    return out;
+}
+
+async function resolveSuperVideoOrDropload(embedUrl, refererUrl) {
+    var html = await fetchText(embedUrl, { "Referer": refererUrl || "" });
+    if (/Video embed restricted/i.test(html)) {
+        html = await fetchText(embedUrl, {});
+    }
+    var unpacked = unpackPacker(html) + "\n" + html;
+    var m3u8Match = unpacked.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
+    var mp4Match = unpacked.match(/https?:\/\/[^\s"'<>\\]+\.mp4[^\s"'<>\\]*/i);
+    var streamUrl = m3u8Match ? m3u8Match[0] : (mp4Match ? mp4Match[0] : null);
+    if (!streamUrl) return null;
+    return { url: streamUrl, type: m3u8Match ? "hls" : "mp4", referer: new URL(embedUrl).origin + "/" };
+}
+
+async function resolveMixDrop(embedUrl, refererUrl) {
+    var html = await fetchText(embedUrl, { "Referer": refererUrl || "" });
+    var unpacked = unpackPacker(html) + "\n" + html;
+    var wurlMatch = unpacked.match(/wurl\s*=\s*["']([^"']+)["']/i) || unpacked.match(/(\/\/[^\s"'<>]+\.mp4[^\s"'<>]*)/i);
+    if (!wurlMatch) return null;
+    var u = wurlMatch[1];
+    if (u.indexOf("//") === 0) u = "https:" + u;
+    return { url: u, type: "mp4", referer: new URL(embedUrl).origin + "/" };
+}
+
+async function resolveStreamtape(embedUrl, refererUrl) {
+    var html = await fetchText(embedUrl, { "Referer": refererUrl || embedUrl });
+    var linkMatch = html.match(/id=['"]robotlink['"][^>]*>([^<]+)<\/div>[\s\S]{0,400}?innerHTML\s*=\s*(['"][^;]+);/);
+    var exprMatch = html.match(/getElementById\(['"]robotlink['"]\)\.innerHTML\s*=\s*([^;]+);/i);
+    if (!exprMatch) return null;
+    var parts = exprMatch[1].match(/['"]([^'"]*)['"]/g);
+    if (!parts) return null;
+    var joined = parts.map(function(s) { return s.slice(1, -1); }).join("");
+    if (joined.indexOf("//") === 0) joined = "https:" + joined;
+    else if (joined.indexOf("http") !== 0) joined = "https:/" + joined;
+    return { url: joined + "&stream=1", type: "mp4", referer: embedUrl };
+}
+
+async function resolveHosterUrl(embedUrl, refererUrl) {
+    if (!embedUrl) return null;
+    var low = embedUrl.toLowerCase();
+    try {
+        if (low.indexOf("vixcloud") !== -1) {
+            var vx = await resolveVixCloudEmbed(embedUrl, refererUrl);
+            return vx ? { url: vx.url, type: "hls", referer: vx.embedOrigin + "/", metrics: vx.metrics } : null;
+        }
+        if (low.indexOf("supervideo") !== -1 || low.indexOf("dropload") !== -1) {
+            return await resolveSuperVideoOrDropload(embedUrl, refererUrl);
+        }
+        if (low.indexOf("mixdrop") !== -1) {
+            return await resolveMixDrop(embedUrl, refererUrl);
+        }
+        if (low.indexOf("streamtape") !== -1) {
+            return await resolveStreamtape(embedUrl, refererUrl);
+        }
+    } catch (e) {}
+    return null;
 }
 
 // --- Provider 1: StreamingCommunity ---
@@ -678,7 +771,8 @@ async function scrapeAnimeWorld(host, type, season, episode, meta) {
             if (!info || !info.grabber || !/\.mp4/i.test(info.grabber) || seenUrls[info.grabber]) continue;
             seenUrls[info.grabber] = true;
 
-            var isIta = /\(ita\)|_ita\.mp4/i.test(cand.title + " " + info.grabber);
+            var hasSubMarker = /\bsub\b|sub[_-]?ita/i.test(cand.title + " " + info.grabber);
+            var isIta = !hasSubMarker && /\(ita\)|[_-]ita(?:\.mp4)?$/i.test(cand.title.trim() + " " + info.grabber.replace(/\.mp4$/i, ""));
             var metrics = {
                 maxHeight: 1080,
                 qualityLabel: "1080p",
@@ -698,6 +792,119 @@ async function scrapeAnimeWorld(host, type, season, episode, meta) {
 
             out.push(buildResultEntry("AnimeWorld", metrics, imp, !isIta, cand.title, epSuffix, info.grabber, "mp4", {
                 "Referer": host + "/",
+                "User-Agent": USER_AGENT
+            }));
+        } catch (err) {}
+    }
+    return out;
+}
+
+// --- Provider 5: AnimeSaturn ---
+function decodeSaturnXor(base64Payload, key) {
+    if (!base64Payload) return "";
+    var k = key || "as";
+    var bin = atob(base64Payload);
+    var out = "";
+    for (var i = 0; i < bin.length; i++) {
+        out += String.fromCharCode(bin.charCodeAt(i) ^ k.charCodeAt(i % k.length));
+    }
+    return out;
+}
+
+async function scrapeAnimeSaturn(host, type, season, episode, meta) {
+    if (!meta.isAnimation) return [];
+
+    var queries = [meta.title, meta.enTitle, meta.originalTitle].filter(Boolean);
+    var cards = [];
+    var seenHref = {};
+    for (var q = 0; q < queries.length; q++) {
+        try {
+            var html = await fetchText(host + "/filter?key=" + encodeURIComponent(queries[q]), { "Referer": host + "/" });
+            var cardRegex = /<a\s+href="(\/anime\/[^"]+)"\s+class="ac\s+group"[\s\S]*?<h3\s+class="ac__title">([^<]+)<\/h3>\s*<p\s+class="ac__sub">([^<]*)<\/p>/gi;
+            var m;
+            while ((m = cardRegex.exec(html)) !== null) {
+                var href = m[1];
+                var title = decodeHtmlEntities((m[2] || "").trim());
+                var sub = decodeHtmlEntities((m[3] || "").trim());
+                if (href && !seenHref[href]) {
+                    seenHref[href] = true;
+                    cards.push({ href: href, title: title, sub: sub });
+                }
+            }
+            if (cards.length > 0) break;
+        } catch (e) {}
+    }
+    if (!cards.length) return [];
+
+    var scored = cards.map(function(c) {
+        var sim = 0;
+        for (var i = 0; i < queries.length; i++) {
+            sim = Math.max(sim, titleSimilarity(queries[i], c.title));
+        }
+        return { item: c, score: sim * 100 };
+    }).filter(function(x) { return x.score >= 70; }).sort(function(a, b) { return b.score - a.score; });
+
+    if (!scored.length) return [];
+    var topNorm = normalizeText(scored[0].item.title);
+    var matches = scored.filter(function(x) { return normalizeText(x.item.title) === topNorm; });
+
+    var out = [];
+    var targetEp = type === "movie" ? "1" : String(episode || 1);
+    for (var k = 0; k < Math.min(matches.length, 2); k++) {
+        var cand = matches[k].item;
+        try {
+            var animeHtml = await fetchText(host + cand.href, { "Referer": host + "/" });
+            var epRegex = new RegExp('href="(/episode/[^"]+)"[^>]*class="ep-tile"[^>]*title="Episodio\\s+' + targetEp + '"', "i");
+            var epMatch = animeHtml.match(epRegex);
+            if (!epMatch) continue;
+
+            var playerPath = epMatch[1].replace(/^\/episode\//, "/anime/");
+            var watchHtml = await fetchText(host + playerPath, { "Referer": host + cand.href });
+            var wpMatch = watchHtml.match(/x-data="watchPage\((\{[\s\S]*?\})\)"/);
+            if (!wpMatch) continue;
+            var wpData = JSON.parse(decodeHtmlEntities(wpMatch[1]));
+
+            var embedUrl = wpData.initialVideoUrl || "";
+            if (!/\/embed\/\d+/.test(embedUrl) && Array.isArray(wpData.servers)) {
+                for (var s = 0; s < wpData.servers.length; s++) {
+                    if (/\/embed\/\d+/.test(wpData.servers[s].link || "")) {
+                        embedUrl = wpData.servers[s].link;
+                        break;
+                    }
+                }
+            }
+            if (!embedUrl || !/\/embed\/\d+/.test(embedUrl)) continue;
+
+            var embedHtml = await fetchText(embedUrl, { "Referer": host + playerPath });
+            var eMatch = embedHtml.match(/window\.__E\s*=\s*\{\s*i\s*:\s*(\d+)\s*,\s*k\s*:\s*"([^"]+)"\s*,\s*e\s*:\s*(\d+)/);
+            if (!eMatch) continue;
+
+            var embOrigin = new URL(embedUrl).origin;
+            var plUrl = embOrigin + "/embed/" + encodeURIComponent(eMatch[1]) + "/playlist?token=" + encodeURIComponent(eMatch[2]) + "&expires=" + encodeURIComponent(eMatch[3]);
+            var plJson = await fetchJson(plUrl, { "Referer": embedUrl, "X-Requested-With": "XMLHttpRequest" });
+            var sourceUrl = decodeSaturnXor((plJson && plJson.d) || "", eMatch[2]);
+            if (!sourceUrl || /^youtube\//i.test(sourceUrl)) continue;
+
+            var isIta = !/sub/i.test(cand.title + " " + cand.sub) && /\(ita\)|\bita\b/i.test(cand.title + " " + cand.sub);
+            var isHls = /\.m3u8/i.test(sourceUrl);
+            var metrics;
+            if (isHls) {
+                var m3u8Text = "";
+                try { m3u8Text = await fetchText(sourceUrl, { "Referer": embOrigin + "/" }); } catch (e) {}
+                metrics = parseM3u8Metadata(m3u8Text, true);
+                if (metrics.audioLanguages.length === 0) metrics.audioLanguages = [isIta ? "ITA" : "JPN"];
+            } else {
+                metrics = {
+                    maxHeight: 1080, qualityLabel: "1080p", maxBandwidthBps: 1800000, mbps: null, renditionCount: 1,
+                    audioLanguages: [isIta ? "ITA" : "JPN"], audioTrackCount: 1, isMultiAudio: false,
+                    subtitleLanguages: isIta ? [] : ["ITA"], subtitleTrackCount: isIta ? 0 : 1, isMultiSub: false
+                };
+            }
+
+            var imp = computeStreamImportance(metrics, { preferredLang: "ITA", subItaFlag: !isIta, providerWeight: 22 });
+            var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
+            out.push(buildResultEntry("AnimeSaturn", metrics, imp, !isIta, cand.title, epSuffix, sourceUrl, isHls ? "hls" : "mp4", {
+                "Referer": embOrigin + "/",
                 "User-Agent": USER_AGENT
             }));
         } catch (err) {}
@@ -728,6 +935,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         if (meta.isAnimation) {
             tasks.push(scrapeAnimeUnity(hosts.animeunity, type, season, episode, meta));
             tasks.push(scrapeAnimeWorld(hosts.animeworld, type, season, episode, meta));
+            tasks.push(scrapeAnimeSaturn(hosts.animesaturn, type, season, episode, meta));
         }
 
         var settled = await Promise.allSettled(tasks);

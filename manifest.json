@@ -1,14 +1,14 @@
 {
   "name": "Stream4Me Italian Providers",
-  "version": "1.3.0",
-  "description": "Unified NuvioTV plugin aggregating Stream4Me Italian providers with M3U8/MP4 inspection and global weighted importance ranking",
+  "version": "1.4.0",
+  "description": "Unified NuvioTV plugin aggregating Stream4Me Italian providers with hoster resolvers, M3U8/MP4 inspection, and global weighted importance ranking",
   "author": "Rob00t-unimi",
   "scrapers": [
     {
       "id": "stream4me",
       "name": "Stream4Me (All-in-One Ranked)",
-      "description": "Runs StreamingCommunity, VixSrc, AnimeUnity, and AnimeWorld in parallel and sorts all streams globally by importanceScore",
-      "version": "1.3.0",
+      "description": "Runs StreamingCommunity, VixSrc, AnimeUnity, AnimeWorld, and AnimeSaturn in parallel and sorts all streams globally by importanceScore",
+      "version": "1.4.0",
       "filename": "providers/stream4me.js",
       "supportedTypes": ["movie", "tv"],
       "enabled": true,
