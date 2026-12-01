@@ -1491,6 +1491,12 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             return copy;
         }
 
+        function zwPrefix(index) {
+            var out = "";
+            for (var zi = 0; zi <= index; zi++) out += "\u200B";
+            return out;
+        }
+
         var finalOutput = [];
 
         if (mode === "top" || mode === "all") {
@@ -1502,18 +1508,17 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 }
             }
             if (scFirst) {
-                finalOutput.push(cloneEntry(scFirst, "ItaStream", "01 • " + scFirst.name));
+                finalOutput.push(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name));
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
-                finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • " + firstTor.name));
+                finalOutput.push(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name));
             }
         }
 
         if (mode === "torrent" || mode === "all") {
             for (var ti = 0; ti < torrentStreams.length; ti++) {
-                var tPad = String(ti + 1).padStart(2, "0");
-                var tPrefix = mode === "all" ? ("[1-TOR " + tPad + "] ") : ("[" + tPad + "] ");
+                var tPrefix = mode === "all" ? zwPrefix(ti + 2) : zwPrefix(ti);
                 var tName = mode === "torrent"
                     ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
                     : torrentStreams[ti].name;
@@ -1522,10 +1527,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         if (mode === "http" || mode === "all") {
+            var httpOffset = mode === "all" ? (torrentStreams.length + 2) : 0;
             for (var hi = 0; hi < httpStreams.length; hi++) {
-                var hPad = String(hi + 1).padStart(2, "0");
-                var hPrefix = mode === "all" ? ("[2-HTTP " + hPad + "] ") : ("[" + hPad + "] ");
-                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", hPrefix + httpStreams[hi].name));
+                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + hi) + httpStreams[hi].name));
             }
         }
 
