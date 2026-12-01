@@ -1360,6 +1360,7 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
                 infoHash: st.infoHash,
                 quality: q.label,
                 _hideQualityInCard: true,
+                _sources: Array.isArray(st.sources) ? st.sources : null,
                 language: torSubtitle.join("\n"),
                 provider: "ItaStream",
                 sourceProvider: "Torrent",
@@ -1416,6 +1417,207 @@ function normalizeProviderKey(name) {
     return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 }
 
+async function fetchTorrentioSeeds(meta, type, season, episode) {
+    var seedMap = {};
+    if (!meta || !meta.imdbId) return seedMap;
+
+    var stremioType = type === "tv" ? "series" : "movie";
+    var idPart = type === "tv" ? (meta.imdbId + ":" + season + ":" + episode) : meta.imdbId;
+    var url = "https://torrentio.strem.fun/stream/" + stremioType + "/" + encodeURIComponent(idPart) + ".json";
+
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = controller ? setTimeout(function() { controller.abort(); }, 3500) : null;
+    try {
+        var res = await fetch(url, {
+            method: "GET",
+            headers: { "User-Agent": USER_AGENT, "Accept": "application/json" },
+            signal: controller ? controller.signal : undefined
+        });
+        if (!res || !res.ok) return seedMap;
+        var json = await res.json();
+        var streams = (json && Array.isArray(json.streams)) ? json.streams : [];
+        for (var i = 0; i < streams.length; i++) {
+            var st = streams[i];
+            if (!st || !st.infoHash) continue;
+            var h = String(st.infoHash).toLowerCase();
+            var m = String(st.title || st.description || "").match(/\uD83D\uDC64\s*(\d+)/);
+            if (!m) continue;
+            var seeds = parseInt(m[1], 10);
+            if (!isNaN(seeds) && (seedMap[h] === undefined || seeds > seedMap[h])) {
+                seedMap[h] = seeds;
+            }
+        }
+    } catch (e) {
+        return seedMap;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+    return seedMap;
+}
+
+function bytesToAscii(bytes, start, len) {
+    var out = "";
+    for (var i = 0; i < len; i++) out += String.fromCharCode(bytes[start + i]);
+    return out;
+}
+
+function bytesToHex(bytes, start, len) {
+    var out = "";
+    for (var i = 0; i < len; i++) {
+        var hx = bytes[start + i].toString(16);
+        out += hx.length === 1 ? ("0" + hx) : hx;
+    }
+    return out.toLowerCase();
+}
+
+function decodeBencodeValue(bytes, state) {
+    if (state.pos >= bytes.length) return null;
+    var ch = bytes[state.pos];
+    if (ch === 105) { // 'i'
+        state.pos++;
+        var endIdx = state.pos;
+        while (endIdx < bytes.length && bytes[endIdx] !== 101) endIdx++;
+        var num = parseInt(bytesToAscii(bytes, state.pos, endIdx - state.pos), 10);
+        state.pos = endIdx + 1;
+        return num;
+    }
+    if (ch === 108) { // 'l'
+        state.pos++;
+        var list = [];
+        while (state.pos < bytes.length && bytes[state.pos] !== 101) {
+            list.push(decodeBencodeValue(bytes, state));
+        }
+        state.pos++;
+        return list;
+    }
+    if (ch === 100) { // 'd'
+        state.pos++;
+        var dict = {};
+        while (state.pos < bytes.length && bytes[state.pos] !== 101) {
+            var keySlice = decodeBencodeValue(bytes, state);
+            var val = decodeBencodeValue(bytes, state);
+            if (keySlice && typeof keySlice === "object" && keySlice._raw) {
+                var keyName = keySlice.len === 20
+                    ? bytesToHex(bytes, keySlice.start, 20)
+                    : bytesToAscii(bytes, keySlice.start, keySlice.len);
+                dict[keyName] = val;
+            }
+        }
+        state.pos++;
+        return dict;
+    }
+    if (ch >= 48 && ch <= 57) {
+        var colon = state.pos;
+        while (colon < bytes.length && bytes[colon] !== 58) colon++;
+        var strLen = parseInt(bytesToAscii(bytes, state.pos, colon - state.pos), 10);
+        var start = colon + 1;
+        state.pos = start + strLen;
+        return { _raw: true, start: start, len: strLen };
+    }
+    state.pos = bytes.length;
+    return null;
+}
+
+function parseBencodeScrapeResponse(bytes) {
+    var out = {};
+    if (!bytes || bytes.length < 10) return out;
+    try {
+        var root = decodeBencodeValue(bytes, { pos: 0 });
+        if (root && root.files && typeof root.files === "object") {
+            var keys = Object.keys(root.files);
+            for (var i = 0; i < keys.length; i++) {
+                var k = keys[i];
+                var entry = root.files[k];
+                if (k.length === 40 && entry && typeof entry.complete === "number") {
+                    out[k] = entry.complete;
+                }
+            }
+        }
+    } catch (e) {}
+    return out;
+}
+
+function encodeInfoHashQuery(hexHash) {
+    var out = "";
+    for (var i = 0; i < hexHash.length; i += 2) {
+        out += "%" + hexHash.slice(i, i + 2).toUpperCase();
+    }
+    return out;
+}
+
+async function fetchHttpTrackerSeeds(torrentList) {
+    var seedMap = {};
+    if (!Array.isArray(torrentList) || torrentList.length === 0) return seedMap;
+
+    var trackerSet = {};
+    var trackers = [];
+    var hashQueryParts = [];
+    var seenHashes = {};
+
+    for (var i = 0; i < torrentList.length; i++) {
+        var tor = torrentList[i];
+        var h = String(tor.infoHash || "").toLowerCase();
+        if (/^[a-f0-9]{40}$/.test(h) && !seenHashes[h] && hashQueryParts.length < 40) {
+            seenHashes[h] = true;
+            hashQueryParts.push("info_hash=" + encodeInfoHashQuery(h));
+        }
+        var srcs = tor._sources;
+        if (Array.isArray(srcs)) {
+            for (var j = 0; j < srcs.length; j++) {
+                var s = String(srcs[j] || "");
+                if (s.indexOf("tracker:http://") === 0 || s.indexOf("tracker:https://") === 0) {
+                    var trUrl = s.slice(8);
+                    if (/\/announce$/i.test(trUrl)) {
+                        var scrapeUrl = trUrl.replace(/\/announce$/i, "/scrape");
+                        if (!trackerSet[scrapeUrl] && trackers.length < 3) {
+                            trackerSet[scrapeUrl] = true;
+                            trackers.push(scrapeUrl);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (hashQueryParts.length === 0 || trackers.length === 0) return seedMap;
+    var query = hashQueryParts.join("&");
+
+    var tasks = trackers.map(function(tr) {
+        return (async function() {
+            var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            var timer = controller ? setTimeout(function() { controller.abort(); }, 2000) : null;
+            try {
+                var res = await fetch(tr + "?" + query, {
+                    method: "GET",
+                    headers: { "User-Agent": USER_AGENT },
+                    signal: controller ? controller.signal : undefined
+                });
+                if (!res || !res.ok || typeof res.arrayBuffer !== "function") return {};
+                var buf = await res.arrayBuffer();
+                return parseBencodeScrapeResponse(new Uint8Array(buf));
+            } catch (e) {
+                return {};
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        })();
+    });
+
+    var results = await Promise.all(tasks);
+    for (var r = 0; r < results.length; r++) {
+        var map = results[r] || {};
+        var keys = Object.keys(map);
+        for (var k = 0; k < keys.length; k++) {
+            var hk = keys[k];
+            var val = map[hk];
+            if (typeof val === "number" && (seedMap[hk] === undefined || val > seedMap[hk])) {
+                seedMap[hk] = val;
+            }
+        }
+    }
+    return seedMap;
+}
+
 async function getStreams(tmdbId, mediaType, season, episode) {
     if (!tmdbId) return [];
 
@@ -1447,6 +1649,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         var addonPromise = fetchEasyStreamsAddon(tmdbId, type, season, episode, meta);
+        var torrentioPromise = (mode !== "http" && meta.imdbId)
+            ? fetchTorrentioSeeds(meta, type, season, episode)
+            : Promise.resolve({});
         var settled = await Promise.allSettled(directTasks);
         var addonData = await addonPromise;
 
@@ -1488,7 +1693,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             return (b.importanceScore || 0) - (a.importanceScore || 0);
         });
 
-        var torrentStreams = [];
+        var rawTorrents = [];
         var seenHashes = {};
         if (addonData && Array.isArray(addonData.torrent)) {
             for (var t = 0; t < addonData.torrent.length; t++) {
@@ -1496,9 +1701,49 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var hKey = String(tor.infoHash || "").toLowerCase();
                 if (hKey && !seenHashes[hKey]) {
                     seenHashes[hKey] = true;
-                    torrentStreams.push(tor);
+                    rawTorrents.push(tor);
                 }
             }
+        }
+
+        var torrentStreams = [];
+        if (mode !== "http" && rawTorrents.length > 0) {
+            var seedResults = await Promise.all([
+                torrentioPromise,
+                fetchHttpTrackerSeeds(rawTorrents)
+            ]);
+            var tSeeds = seedResults[0] || {};
+            var hSeeds = seedResults[1] || {};
+
+            for (var ts = 0; ts < rawTorrents.length; ts++) {
+                var rTor = rawTorrents[ts];
+                var rHash = String(rTor.infoHash || "").toLowerCase();
+                var s1 = typeof tSeeds[rHash] === "number" ? tSeeds[rHash] : -1;
+                var s2 = typeof hSeeds[rHash] === "number" ? hSeeds[rHash] : -1;
+                var bestSeeds = (s1 >= 0 || s2 >= 0) ? Math.max(s1, s2) : null;
+
+                if (bestSeeds !== null && bestSeeds <= 0) {
+                    continue;
+                }
+                if (bestSeeds !== null && bestSeeds > 0) {
+                    var seedLabel = "\uD83D\uDC64 " + bestSeeds;
+                    rTor.language = rTor.language ? (rTor.language + " • " + seedLabel) : seedLabel;
+                    rTor._seeds = bestSeeds;
+                } else {
+                    rTor._seeds = -1;
+                }
+                rTor._origIdx = ts;
+                torrentStreams.push(rTor);
+            }
+
+            torrentStreams.sort(function(a, b) {
+                var aTier = a._seeds >= 3 ? 0 : (a._seeds >= 1 ? 1 : 2);
+                var bTier = b._seeds >= 3 ? 0 : (b._seeds >= 1 ? 1 : 2);
+                if (aTier !== bTier) return aTier - bTier;
+                return a._origIdx - b._origIdx;
+            });
+        } else {
+            torrentStreams = rawTorrents;
         }
 
         function cloneEntry(obj, newProvider, newName) {
@@ -1511,6 +1756,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 delete copy.quality;
                 delete copy._hideQualityInCard;
             }
+            delete copy._sources;
+            delete copy._seeds;
+            delete copy._origIdx;
             return copy;
         }
 
