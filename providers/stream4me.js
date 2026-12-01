@@ -428,7 +428,8 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
 
     var row2Parts = [];
     if (metrics.isMultiAudio && metrics.audioLanguages.length > 0) {
-        row2Parts.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
+        var extraAudio = metrics.audioLanguages.filter(function(l) { return l !== primaryLang; });
+        row2Parts.push(extraAudio.length > 0 ? ("Multi-Audio (+" + extraAudio.join("/") + ")") : "Multi-Audio");
     }
     if (metrics.isMultiSub) {
         row2Parts.push("Multi-Sub (" + metrics.subtitleTrackCount + ")");
@@ -1319,7 +1320,8 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
             if (qualityTagMatch) torRow2.push(qualityTagMatch[1].trim());
             if (hdrMatch) torRow2.push(hdrMatch[1].trim());
             if (isMultiAudio) {
-                torRow2.push(langs.length > 1 ? ("Multi-Audio (" + langs.join("/") + ")") : "Multi-Audio");
+                var extraTorLangs = langs.filter(function(l) { return l !== langShort; });
+                torRow2.push(extraTorLangs.length > 0 ? ("Multi-Audio (+" + extraTorLangs.join("/") + ")") : "Multi-Audio");
             }
 
             var torRow3 = [];
