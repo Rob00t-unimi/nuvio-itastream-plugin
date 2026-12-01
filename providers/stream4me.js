@@ -453,6 +453,17 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     };
 }
 
+function isDurationWithinBounds(actualMin, expectedMin, type) {
+    if (!actualMin || !expectedMin) return true;
+    if (type === "movie" && expectedMin >= 30) {
+        return actualMin >= expectedMin * 0.65 && actualMin <= expectedMin * 1.45;
+    }
+    if (type === "tv" && expectedMin >= 10) {
+        return actualMin >= expectedMin * 0.50 && actualMin <= expectedMin * 2.20;
+    }
+    return true;
+}
+
 function parseMasterPlaylistParams(paramsBlock) {
     var out = {};
     if (!paramsBlock) return out;
@@ -822,8 +833,8 @@ async function scrapeAnimeUnity(host, type, season, episode, meta) {
             var resolved = await resolveVixCloudEmbed(embedUrl, epPageUrl);
             if (!resolved) continue;
 
-            if (type === "movie" && meta.runtime && meta.runtime >= 45 && resolved.metrics.actualDurationMin && resolved.metrics.actualDurationMin < meta.runtime * 0.45) {
-                console.warn("[AnimeUnity] Skipping broken/truncated stream (" + resolved.metrics.actualDurationMin.toFixed(1) + "m vs expected " + meta.runtime + "m)");
+            if (!isDurationWithinBounds(resolved.metrics.actualDurationMin, meta.runtime, type)) {
+                console.warn("[AnimeUnity] Skipping out-of-bounds stream (" + resolved.metrics.actualDurationMin.toFixed(1) + "m vs expected " + meta.runtime + "m)");
                 continue;
             }
 
@@ -1056,6 +1067,19 @@ async function scrapeAnimeSaturn(host, type, season, episode, meta) {
                 try { m3u8Text = await fetchText(sourceUrl, { "Referer": embOrigin + "/" }); } catch (e) {}
                 metrics = parseM3u8Metadata(m3u8Text, true);
                 if (metrics.audioLanguages.length === 0) metrics.audioLanguages = [isIta ? "ITA" : "JPN"];
+                var asVLine = m3u8Text.split(/\r?\n/).find(function(l) { return l.trim().indexOf("http") === 0; });
+                if (asVLine) {
+                    try {
+                        var asVPl = await fetchText(asVLine.trim(), { "Referer": embOrigin + "/" });
+                        var em, asSec = 0, exRe = /#EXTINF:([0-9.]+)/g;
+                        while ((em = exRe.exec(asVPl)) !== null) asSec += parseFloat(em[1]);
+                        if (asSec > 0) metrics.actualDurationMin = asSec / 60;
+                    } catch (e) {}
+                }
+                if (!isDurationWithinBounds(metrics.actualDurationMin, meta.runtime, type)) {
+                    console.warn("[AnimeSaturn] Skipping out-of-bounds stream (" + metrics.actualDurationMin.toFixed(1) + "m vs expected " + meta.runtime + "m)");
+                    continue;
+                }
             } else {
                 metrics = {
                     maxHeight: 1080, qualityLabel: "1080p", maxBandwidthBps: 1800000, mbps: null, renditionCount: 1,
