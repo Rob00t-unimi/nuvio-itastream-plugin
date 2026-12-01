@@ -1717,6 +1717,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             var hSeeds = seedResults[1] || {};
 
             var totalRaw = rawTorrents.length;
+            var hasVerifiedPositive = false;
             for (var ts = 0; ts < totalRaw; ts++) {
                 var rTor = rawTorrents[ts];
                 var rHash = String(rTor.infoHash || "").toLowerCase();
@@ -1731,6 +1732,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                     var seedLabel = "\uD83D\uDC64 " + bestSeeds;
                     rTor.language = rTor.language ? (rTor.language + " • " + seedLabel) : seedLabel;
                     rTor._seeds = bestSeeds;
+                    hasVerifiedPositive = true;
                 } else {
                     rTor._seeds = -1;
                 }
@@ -1741,6 +1743,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 rTor._combinedScore = esRankScore + seedScore;
                 rTor._origIdx = ts;
                 torrentStreams.push(rTor);
+            }
+
+            if (hasVerifiedPositive) {
+                torrentStreams = torrentStreams.filter(function(item) { return item._seeds > 0; });
             }
 
             torrentStreams.sort(function(a, b) {
