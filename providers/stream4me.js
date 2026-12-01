@@ -206,12 +206,20 @@ async function getTmdbMeta(tmdbId, mediaType) {
         }
     }
 
+    var runtime = null;
+    if (endpoint === "movie" && typeof data.runtime === "number" && data.runtime > 0) {
+        runtime = data.runtime;
+    } else if (endpoint === "tv" && Array.isArray(data.episode_run_time) && data.episode_run_time.length > 0) {
+        runtime = data.episode_run_time[0];
+    }
+
     return {
         tmdbId: Number(tmdbId),
         title: data.title || data.name || "",
         enTitle: enTitle,
         originalTitle: data.original_title || data.original_name || "",
         year: extractYear(data),
+        runtime: runtime,
         isAnimation: isAnimation
     };
 }
@@ -295,6 +303,70 @@ function parseM3u8Metadata(m3u8Text, fallbackCanPlayFHD) {
 }
 
 /**
+ * Multi-field primary metadata matcher.
+ * Evaluates IDs, title similarity, release year, content type, and runtime simultaneously.
+ * Low-confidence matches receive a heavy score penalty so they sink to the bottom.
+ */
+function evaluateMetadataMatch(cand, tmdbMeta, expectedType) {
+    if (cand && cand.exactId) {
+        return { confidence: "certain", penalty: 0, matchedFields: ["id"] };
+    }
+
+    var candTitles = Array.isArray(cand.titles) ? cand.titles : [cand.title || ""];
+    var tmdbTitles = [tmdbMeta.title, tmdbMeta.enTitle, tmdbMeta.originalTitle].filter(Boolean);
+    var bestSim = 0;
+    for (var i = 0; i < candTitles.length; i++) {
+        if (!candTitles[i]) continue;
+        for (var j = 0; j < tmdbTitles.length; j++) {
+            var s = titleSimilarity(candTitles[i], tmdbTitles[j]);
+            if (s > bestSim) bestSim = s;
+        }
+    }
+
+    var matched = [];
+    if (bestSim >= 0.90) matched.push("title_exact");
+    else if (bestSim >= 0.75) matched.push("title_partial");
+
+    var typeOk = true;
+    if (cand.type && expectedType) {
+        var ct = String(cand.type).toLowerCase();
+        if (expectedType === "movie") typeOk = ct === "movie";
+        else typeOk = ct !== "movie";
+        if (typeOk) matched.push("type");
+    }
+
+    var yearDiff = null;
+    if (tmdbMeta.year && cand.year) {
+        yearDiff = Math.abs(Number(tmdbMeta.year) - Number(cand.year));
+        if (yearDiff <= 1) matched.push("year");
+    }
+
+    var runtimeDiff = null;
+    if (tmdbMeta.runtime && cand.runtime) {
+        runtimeDiff = Math.abs(Number(tmdbMeta.runtime) - Number(cand.runtime));
+        if (runtimeDiff <= 15) matched.push("runtime");
+    }
+
+    var confidence = "low";
+    var penalty = -380;
+
+    if (bestSim >= 0.88 && typeOk && yearDiff !== null && yearDiff <= 1 && (runtimeDiff === null || runtimeDiff <= 15)) {
+        confidence = "high";
+        penalty = -30;
+    } else if (bestSim >= 0.72 && typeOk && (yearDiff === null || yearDiff <= 2) && (runtimeDiff === null || runtimeDiff <= 25)) {
+        confidence = "medium";
+        penalty = -180;
+    }
+
+    return {
+        confidence: confidence,
+        penalty: penalty,
+        bestSim: bestSim,
+        matchedFields: matched
+    };
+}
+
+/**
  * Weighted stream importance scorer (0-1000+ scale).
  */
 function computeStreamImportance(metrics, options) {
@@ -302,6 +374,12 @@ function computeStreamImportance(metrics, options) {
     var preferredLang = normalizeLangCode(opts.preferredLang || "ITA");
     var subItaFlag = !!opts.subItaFlag;
     var providerWeight = typeof opts.providerWeight === "number" ? opts.providerWeight : 25;
+    var matchConfidence = opts.matchConfidence || "certain";
+    var matchPenalty = typeof opts.matchPenalty === "number" ? opts.matchPenalty : (
+        matchConfidence === "certain" ? 0 :
+        matchConfidence === "high" ? -30 :
+        matchConfidence === "medium" ? -180 : -380
+    );
 
     var hasPreferredAudio = metrics.audioLanguages.length > 0
         ? metrics.audioLanguages.indexOf(preferredLang) !== -1
@@ -318,15 +396,26 @@ function computeStreamImportance(metrics, options) {
         (metrics.isMultiSub ? 20 + Math.min(20, Math.max(0, metrics.subtitleLanguages.length - 1) * 4) : 0);
     var streamTechScore = (metrics.renditionCount > 1 ? 30 : 15) + Math.min(30, Math.max(0, providerWeight));
 
+    var rawTotal = languageScore + resolutionScore + bitrateScore + multiAudioScore + subtitleScore + streamTechScore + matchPenalty;
+
     return {
-        score: languageScore + resolutionScore + bitrateScore + multiAudioScore + subtitleScore + streamTechScore,
+        score: Math.max(0, rawTotal),
+        matchConfidence: matchConfidence,
         hasPreferredAudio: hasPreferredAudio,
         hasPreferredSub: hasPreferredSub
     };
 }
 
 function buildResultEntry(providerName, metrics, importance, subItaFlag, displayName, epSuffix, url, type, headers) {
-    var primaryLang = importance.hasPreferredAudio ? "ITA" : (subItaFlag ? "Sub-ITA" : (metrics.audioLanguages[0] || "UNK"));
+    var audioPrimary = metrics.audioLanguages[0] || null;
+    var primaryLang;
+    if (importance.hasPreferredAudio) {
+        primaryLang = "ITA";
+    } else if (subItaFlag) {
+        primaryLang = (audioPrimary && audioPrimary !== "ITA") ? (audioPrimary + " • Sub-ITA") : "Sub-ITA";
+    } else {
+        primaryLang = audioPrimary || "UNK";
+    }
 
     var nameTags = [primaryLang];
     if (metrics.isMultiAudio) nameTags.push("Multi-Audio");
@@ -338,7 +427,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     }
     if (metrics.isMultiSub) {
         langDetails.push("Multi-Sub (" + metrics.subtitleTrackCount + ")");
-    } else if (metrics.subtitleTrackCount === 1 && metrics.subtitleLanguages.length > 0) {
+    } else if (metrics.subtitleTrackCount === 1 && metrics.subtitleLanguages.length > 0 && !subItaFlag) {
         langDetails.push("Sub " + metrics.subtitleLanguages[0]);
     }
     if (metrics.mbps) langDetails.push(metrics.mbps + " Mbps");
@@ -347,6 +436,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     if (metrics.mbps) titleParts.push(metrics.mbps + " Mbps");
     if (metrics.audioLanguages.length > 0) titleParts.push("Audio: " + metrics.audioLanguages.join("/"));
     if (metrics.subtitleTrackCount > 0) titleParts.push("Sub: " + metrics.subtitleTrackCount);
+    if (importance.matchConfidence) titleParts.push("Match: " + importance.matchConfidence);
     titleParts.push("Score: " + importance.score);
 
     return {
@@ -358,6 +448,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         provider: providerName,
         type: type,
         importanceScore: importance.score,
+        matchConfidence: importance.matchConfidence,
         headers: headers
     };
 }
@@ -702,7 +793,24 @@ async function scrapeAnimeUnity(host, type, season, episode, meta) {
             if (!resolved) continue;
 
             var isDubIta = Number(rec.dub || 0) === 1 || /\(ita\)/i.test((rec.title || "") + " " + (rec.title_eng || ""));
-            var imp = computeStreamImportance(resolved.metrics, { preferredLang: "ITA", subItaFlag: !isDubIta, providerWeight: 24 });
+            if (!isDubIta && resolved.metrics.audioLanguages.length === 0) {
+                resolved.metrics.audioLanguages = ["JPN"];
+                resolved.metrics.subtitleLanguages = ["ITA"];
+                resolved.metrics.subtitleTrackCount = 1;
+            }
+            var matchEval = evaluateMetadataMatch({
+                titles: [rec.title_eng, rec.title, rec.title_it, rec.title_ja],
+                year: rec.year ? parseInt(String(rec.year), 10) : null,
+                type: rec.type,
+                runtime: rec.episode_runtime ? parseInt(String(rec.episode_runtime), 10) : null
+            }, meta, type);
+            var imp = computeStreamImportance(resolved.metrics, {
+                preferredLang: "ITA",
+                subItaFlag: !isDubIta,
+                providerWeight: 24,
+                matchConfidence: matchEval.confidence,
+                matchPenalty: matchEval.penalty
+            });
             var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
 
             out.push(buildResultEntry("AnimeUnity", resolved.metrics, imp, !isDubIta, decodeHtmlEntities(rec.title_eng || rec.title || ""), epSuffix, resolved.url, "hls", {
@@ -787,7 +895,27 @@ async function scrapeAnimeWorld(host, type, season, episode, meta) {
                 isMultiSub: false
             };
 
-            var imp = computeStreamImportance(metrics, { preferredLang: "ITA", subItaFlag: !isIta, providerWeight: 22 });
+            var awYearMatch = epPageHtml.match(/(?:Data di Uscita|Anno|Uscita)[\s\S]{0,120}?\b((?:19|20)\d{2})\b/i);
+            var awYear = awYearMatch ? parseInt(awYearMatch[1], 10) : null;
+            var awTypeMatch = epPageHtml.match(/(?:Categoria|Tipo)[\s\S]{0,120}?>\s*(Movie|Film|Serie|TV|OVA|Special)\s*</i);
+            var awType = awTypeMatch ? (/movie|film/i.test(awTypeMatch[1]) ? "movie" : "tv") : null;
+            var awDurMatch = epPageHtml.match(/(?:Durata)[\s\S]{0,120}?\b(\d{1,3})\s*min/i);
+            var awRuntime = awDurMatch ? parseInt(awDurMatch[1], 10) : null;
+
+            var matchEval = evaluateMetadataMatch({
+                titles: [cand.title],
+                year: awYear,
+                type: awType,
+                runtime: awRuntime
+            }, meta, type);
+
+            var imp = computeStreamImportance(metrics, {
+                preferredLang: "ITA",
+                subItaFlag: !isIta,
+                providerWeight: 22,
+                matchConfidence: matchEval.confidence,
+                matchPenalty: matchEval.penalty
+            });
             var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
 
             out.push(buildResultEntry("AnimeWorld", metrics, imp, !isIta, cand.title, epSuffix, info.grabber, "mp4", {
@@ -901,7 +1029,27 @@ async function scrapeAnimeSaturn(host, type, season, episode, meta) {
                 };
             }
 
-            var imp = computeStreamImportance(metrics, { preferredLang: "ITA", subItaFlag: !isIta, providerWeight: 22 });
+            var asYearMatch = animeHtml.match(/(?:Data di uscita|Anno|Uscita)[\s\S]{0,160}?\b((?:19|20)\d{2})\b/i);
+            var asYear = asYearMatch ? parseInt(asYearMatch[1], 10) : null;
+            var asTypeMatch = animeHtml.match(/\/filter\?types=\d+[^>]*>[\s\S]{0,160}?<span[^>]*>([^<]+)<\/span>/i);
+            var asType = asTypeMatch ? (/movie|film/i.test(asTypeMatch[1]) ? "movie" : "tv") : null;
+            var asDurMatch = animeHtml.match(/(?:Durata)[\s\S]{0,160}?\b(\d{1,3})\s*min/i);
+            var asRuntime = asDurMatch ? parseInt(asDurMatch[1], 10) : null;
+
+            var matchEval = evaluateMetadataMatch({
+                titles: [cand.title],
+                year: asYear,
+                type: asType,
+                runtime: asRuntime
+            }, meta, type);
+
+            var imp = computeStreamImportance(metrics, {
+                preferredLang: "ITA",
+                subItaFlag: !isIta,
+                providerWeight: 22,
+                matchConfidence: matchEval.confidence,
+                matchPenalty: matchEval.penalty
+            });
             var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
             out.push(buildResultEntry("AnimeSaturn", metrics, imp, !isIta, cand.title, epSuffix, sourceUrl, isHls ? "hls" : "mp4", {
                 "Referer": embOrigin + "/",
