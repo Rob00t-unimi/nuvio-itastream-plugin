@@ -426,33 +426,38 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         primaryLang = audioPrimary || "UNK";
     }
 
-    var langDetails = [String(type || "http").toUpperCase(), primaryLang];
+    var row2Parts = [];
     if (metrics.isMultiAudio && metrics.audioLanguages.length > 0) {
-        langDetails.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
+        row2Parts.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
     }
     if (metrics.isMultiSub) {
-        langDetails.push("Multi-Sub (" + metrics.subtitleTrackCount + ")");
+        row2Parts.push("Multi-Sub (" + metrics.subtitleTrackCount + ")");
     } else if (metrics.subtitleTrackCount === 1 && metrics.subtitleLanguages.length > 0 && !subItaFlag) {
-        langDetails.push("Sub " + metrics.subtitleLanguages[0]);
+        row2Parts.push("Sub " + metrics.subtitleLanguages[0]);
     }
     if (importance.matchConfidence === "low") {
-        langDetails.push("Match: low");
+        row2Parts.push("Match: low");
     }
+
+    var row3Parts = [String(type || "http").toUpperCase()];
+    if (metrics.mbps) row3Parts.push(metrics.mbps + " Mbps");
+
+    var subtitleLines = [];
+    if (row2Parts.length > 0) subtitleLines.push(row2Parts.join(" • "));
+    if (row3Parts.length > 0) subtitleLines.push(row3Parts.join(" • "));
 
     var titleParts = [metrics.qualityLabel];
     if (metrics.mbps) titleParts.push(metrics.mbps + " Mbps");
     if (metrics.audioLanguages.length > 0) titleParts.push("Audio: " + metrics.audioLanguages.join("/"));
     if (metrics.subtitleTrackCount > 0) titleParts.push("Sub: " + metrics.subtitleTrackCount);
-    if (importance.matchConfidence) titleParts.push("Match: " + importance.matchConfidence);
-    titleParts.push("Score: " + importance.score);
 
     return {
         name: metrics.qualityLabel + " • " + primaryLang + " • " + providerName,
         title: (displayName ? (displayName + epSuffix + " ") : (epSuffix ? (epSuffix.trim() + " ") : "")) + "(" + titleParts.join(" | ") + ")",
         url: url,
         quality: metrics.qualityLabel,
-        size: metrics.mbps ? (metrics.mbps + " Mbps") : undefined,
-        language: langDetails.join(" • "),
+        _hideQualityInCard: true,
+        language: subtitleLines.join("\n"),
         provider: "ItaStream",
         sourceProvider: providerName,
         type: type,
@@ -1302,23 +1307,37 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
             var codecMatch = rawDesc.match(/🎞️\s*([^\n🎧🗣️]+)/);
             var audioMatch = rawDesc.match(/🎧\s*([^\n🗣️💾]+)/);
 
-            var langTag = hasIta ? "ITA" : (langs[0] || "MULTI");
-            if (isMultiAudio) langTag += " • Multi-Audio";
+            var hdrMatch = rawDesc.match(/📺\s*([^\n🎞️🎧🗣️💾]+)/);
+            var langShort = hasIta ? "ITA" : (langs[0] || "MULTI");
 
-            var metaParts = [];
-            if (qualityTagMatch) metaParts.push(qualityTagMatch[1].trim());
-            if (codecMatch) metaParts.push(codecMatch[1].trim());
-            if (audioMatch) metaParts.push(audioMatch[1].trim());
-            metaParts.push(langTag);
+            var topTitle = [q.label];
+            if (sizeStr) topTitle.push(sizeStr);
+            topTitle.push(langShort);
+            topTitle.push("Torrent");
+
+            var torRow2 = [];
+            if (qualityTagMatch) torRow2.push(qualityTagMatch[1].trim());
+            if (hdrMatch) torRow2.push(hdrMatch[1].trim());
+            if (isMultiAudio) {
+                torRow2.push(langs.length > 1 ? ("Multi-Audio (" + langs.join("/") + ")") : "Multi-Audio");
+            }
+
+            var torRow3 = [];
+            if (codecMatch) torRow3.push(codecMatch[1].trim());
+            if (audioMatch) torRow3.push(audioMatch[1].trim());
+
+            var torSubtitle = [];
+            if (torRow2.length > 0) torSubtitle.push(torRow2.join(" • "));
+            if (torRow3.length > 0) torSubtitle.push(torRow3.join(" • "));
 
             torrentList.push({
-                name: q.label + " • " + langTag + " • Torrent",
+                name: topTitle.join(" • "),
                 title: fname,
                 url: buildMagnetUri(st.infoHash, fname, st.sources),
                 infoHash: st.infoHash,
                 quality: q.label,
-                size: sizeStr,
-                language: metaParts.join(" • "),
+                _hideQualityInCard: true,
+                language: torSubtitle.join("\n"),
                 provider: "ItaStream",
                 sourceProvider: "Torrent",
                 type: "torrent",
@@ -1465,6 +1484,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             for (var ki = 0; ki < keys.length; ki++) copy[keys[ki]] = obj[keys[ki]];
             copy.provider = newProvider;
             copy.name = newName;
+            if (copy._hideQualityInCard) {
+                delete copy.quality;
+                delete copy._hideQualityInCard;
+            }
             return copy;
         }
 
