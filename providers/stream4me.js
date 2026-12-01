@@ -13,8 +13,9 @@ var ADS_DOMAINS_JSON_URL = "https://raw.githubusercontent.com/realbestia1/domain
 var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e19897b8ae3d4a21";
 var DEFAULT_EASYSTREAMS_URL = "https://easystreams.realbestia.com/eyJzdHJlYW1QcmVmZXJlbmNlIjoidG9ycmVudCIsImRpc2FibGVkUHJvdmlkZXJzIjoidmlkeGdvLGFsdGFkZWZpbml6aW9uZXN0cmVhbWluZyxhbmltZXVuaXR5LHN0cmVhbWluZ2NvbW11bml0eSx2aWRmYXN0LGNpbmVqb3lkdWFsIiwiZWFzeUphY2tMYW5ndWFnZSI6IklUQSxFTkciLCJlYXN5SmFja1NvcnRPcmRlciI6WyJsYW5ndWFnZSIsInJlc29sdXRpb24iLCJxdWFsaXR5IiwiZW5jb2RlIiwiYXVkaW9UYWciLCJhdWRpb0NoYW5uZWwiLCJzaXplIl0sImVhc3lKYWNrUHJlZmVycmVkT3JkZXIiOnsicmVzb2x1dGlvbiI6WyIyMTYwUCIsIjE0NDBQIiwiMTA4MFAiLCI3MjBQIiwiNTc2UCIsIjQ4MFAiLCIzNjBQIiwiMjQwUCIsIlVOS05PV04iXSwicXVhbGl0eSI6WyJCTFVSQVktUkVNVVgiLCJCTFVSQVkiLCJXRUItREwiLCJXRUJSSVAiLCJIRFJJUCIsIkhDLUhELVJJUCIsIkRWRC1SRU1VWCIsIkRWRFJJUCIsIkhEVFYiLCJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVU5LTk9XTiJdLCJhdWRpb1RhZyI6WyJBVE1PUyIsIkREKyIsIkREIiwiRFRTOlgiLCJEVFMtSEQtTUEiLCJEVFMtSEQiLCJEVFMtRVMiLCJEVFMiLCJUUlVFSEQiLCJQQ00iLCJPUFVTIiwiRkxBQyIsIkFBQyIsIkUtQUMtMyIsIkFDLTMiLCJVTktOT1dOIl0sImF1ZGlvQ2hhbm5lbCI6WyI3LjEiLCI2LjEiLCI1LjEiLCIyLjEiLCIyLjAiLCJTVEVSRU8iLCJNT05PIiwiVU5LTk9XTiJdLCJlbmNvZGUiOlsiSEVWQyIsIkgyNjUiLCJYMjY1IiwiQVZDIiwiSDI2NCIsIlgyNjQiLCJBVjEiLCJYVklEIiwiVkMtMSIsIkRJVlgiLCJNUEVHLTQiLCJVTktOT1dOIl19LCJlYXN5SmFja01heFBlclJlc29sdXRpb24iOiI1IiwiZWFzeUphY2tNYXhNb3ZpZVNpemVHYiI6IjQwIiwiZWFzeUphY2tNYXhTZXJpZXNTaXplR2IiOiIxNSIsImVhc3lKYWNrRGlzYWJsZWRSZXNvbHV0aW9ucyI6WyIzNjBQIiwiMjQwUCJdLCJlYXN5SmFja0Rpc2FibGVkUXVhbGl0eVRhZ3MiOlsiQ0FNIiwiVFMiLCJUQyIsIlNDUiJdfQ/manifest.json";
 var EASYSTREAMS_TIMEOUT_MS = 5000;
-var BANDWIDTH_TEST_URL = "https://speed.cloudflare.com/__down?bytes=500000";
-var BANDWIDTH_TIMEOUT_MS = 2200;
+var BANDWIDTH_WARMUP_URL = "https://speed.cloudflare.com/__down?bytes=1";
+var BANDWIDTH_TEST_URL = "https://speed.cloudflare.com/__down?bytes=1000000";
+var BANDWIDTH_TIMEOUT_MS = 4000;
 var BANDWIDTH_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function getBandwidthState() {
@@ -25,6 +26,15 @@ function getBandwidthState() {
         return globalThis.__ITASTREAM_BW_STATE;
     }
     return { mbps: null, at: 0, inFlight: null };
+}
+
+async function readResponseByteLength(res) {
+    if (typeof res.arrayBuffer === "function") {
+        var buf = await res.arrayBuffer();
+        return buf ? buf.byteLength : 0;
+    }
+    var txt = await res.text();
+    return txt ? txt.length : 0;
 }
 
 async function estimateCurrentBandwidthMbps(delayMs) {
@@ -46,6 +56,15 @@ async function estimateCurrentBandwidthMbps(delayMs) {
         var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
         var timer = controller ? setTimeout(function() { controller.abort(); }, BANDWIDTH_TIMEOUT_MS) : null;
         try {
+            var tWarm0 = Date.now();
+            var warmRes = await fetch(BANDWIDTH_WARMUP_URL, {
+                method: "GET",
+                headers: { "Cache-Control": "no-cache" },
+                signal: controller ? controller.signal : undefined
+            });
+            if (warmRes && warmRes.ok) await readResponseByteLength(warmRes);
+            var overheadMs = Math.max(0, Date.now() - tWarm0);
+
             var t0 = Date.now();
             var res = await fetch(BANDWIDTH_TEST_URL, {
                 method: "GET",
@@ -54,18 +73,16 @@ async function estimateCurrentBandwidthMbps(delayMs) {
             });
             if (!res || !res.ok) return state.mbps;
             var tHeaders = Date.now();
-            var byteLen = 0;
-            if (typeof res.arrayBuffer === "function") {
-                var buf = await res.arrayBuffer();
-                byteLen = buf ? buf.byteLength : 0;
-            } else {
-                var txt = await res.text();
-                byteLen = txt ? txt.length : 0;
-            }
+            var byteLen = await readResponseByteLength(res);
             var tEnd = Date.now();
             if (byteLen <= 0) return state.mbps;
+
             var dlMs = tEnd - tHeaders;
-            if (dlMs < 15) dlMs = Math.max(15, tEnd - t0);
+            if (dlMs < 25) {
+                var totalMs = Math.max(50, tEnd - t0);
+                var ipcRtt = Math.min(overheadMs * 0.65, totalMs * 0.6);
+                dlMs = Math.max(50, totalMs - ipcRtt);
+            }
             var mbps = (byteLen * 8) / (dlMs / 1000) / 1000000;
             if (isFinite(mbps) && mbps > 0) {
                 state.mbps = Number(mbps.toFixed(1));
