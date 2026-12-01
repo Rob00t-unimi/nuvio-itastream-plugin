@@ -1475,25 +1475,25 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             }
         }
         if (scFirst) {
-            finalOutput.push(cloneEntry(scFirst, "01 • Top", "01 • " + scFirst.name));
+            finalOutput.push(cloneEntry(scFirst, "ItaStream", "01 • " + scFirst.name));
         }
         if (torrentStreams.length > 0) {
             var firstTor = torrentStreams[0];
             var firstTorClean = firstTor.name.replace(/^Torrent\s*•\s*/i, "");
-            finalOutput.push(cloneEntry(firstTor, "01 • Top", "02 • Torrent • " + firstTorClean));
+            finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • Torrent • " + firstTorClean));
         }
 
-        // Tab 2: 02 • Torrent (all Torrents in EasyStreams order)
+        // Group 2: All Torrents in EasyStreams order
         for (var ti = 0; ti < torrentStreams.length; ti++) {
             var tPad = String(ti + 1).padStart(2, "0");
             var tClean = torrentStreams[ti].name.replace(/^Torrent\s*•\s*/i, "");
-            finalOutput.push(cloneEntry(torrentStreams[ti], "02 • Torrent", "[" + tPad + "] " + tClean));
+            finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", "[1-TOR " + tPad + "] " + tClean));
         }
 
-        // Tab 3: 03 • HTTP (all HTTP streams in scored order)
+        // Group 3: All HTTP streams in scored order
         for (var hi = 0; hi < httpStreams.length; hi++) {
             var hPad = String(hi + 1).padStart(2, "0");
-            finalOutput.push(cloneEntry(httpStreams[hi], "03 • HTTP", "[" + hPad + "] " + httpStreams[hi].name));
+            finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", "[2-HTTP " + hPad + "] " + httpStreams[hi].name));
         }
 
         return finalOutput;
