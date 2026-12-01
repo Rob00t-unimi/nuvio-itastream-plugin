@@ -78,7 +78,7 @@ getStreams(tmdbId, mediaType, season, episode)
 1. Open **NuvioTV**, **NuvioMobile**, or **Nuvio Desktop** -> **Settings** -> **Plugins**.
 2. Add the repository manifest URL:
    ```text
-   https://raw.githubusercontent.com/Rob00t-unimi/nuvio-streamingcommunity-plugin/main/manifest.json
+   https://raw.githubusercontent.com/Rob00t-unimi/nuvio-itastream-plugin/main/manifest.json
    ```
 3. Keep **`Top`**, **`Torrent`**, and **`HTTP`** enabled. Disable any standalone EasyStreams addon in Nuvio to prevent duplicate entries.
 
@@ -297,7 +297,7 @@ Every direct scraper runs inside `Promise.allSettled()`, and external bridges (`
 ## Repository Structure & Maintenance
 
 ```text
-nuvio-streamingcommunity-plugin/
+nuvio-itastream-plugin/
 ├── manifest.json                  # Nuvio repository manifest (v1.9.2, 3 active tabs + 1 disabled combined)
 ├── README.md                      # Technical documentation
 ├── providers/
