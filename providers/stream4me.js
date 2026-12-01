@@ -1442,11 +1442,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             return (b.importanceScore || 0) - (a.importanceScore || 0);
         });
 
-        for (var hi = 0; hi < httpStreams.length; hi++) {
-            var hPad = String(hi + 1).padStart(2, "0");
-            httpStreams[hi].name = "[HTTP " + hPad + "] " + httpStreams[hi].name;
-        }
-
         var torrentStreams = [];
         var seenHashes = {};
         if (addonData && Array.isArray(addonData.torrent)) {
@@ -1455,14 +1450,72 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var hKey = String(tor.infoHash || "").toLowerCase();
                 if (hKey && !seenHashes[hKey]) {
                     seenHashes[hKey] = true;
-                    var tPad = String(torrentStreams.length + 1).padStart(2, "0");
-                    tor.name = "[TOR " + tPad + "] " + tor.name.replace(/^Torrent\s*•\s*/i, "");
                     torrentStreams.push(tor);
                 }
             }
         }
 
-        return httpStreams.concat(torrentStreams);
+        function resSectionForQuality(q) {
+            var up = String(q || "").toUpperCase();
+            if (up === "4K" || up === "2160P") return "02 • 4K";
+            if (up === "1440P") return "03 • 1440p";
+            if (up === "1080P") return "04 • 1080p";
+            if (up === "720P") return "05 • 720p";
+            return "06 • 480p";
+        }
+
+        function cloneEntry(obj, newProvider, newName) {
+            var copy = {};
+            var keys = Object.keys(obj);
+            for (var ki = 0; ki < keys.length; ki++) copy[keys[ki]] = obj[keys[ki]];
+            copy.provider = newProvider;
+            copy.name = newName;
+            return copy;
+        }
+
+        var finalOutput = [];
+
+        // Section 01 • Top: StreamingCommunity #1 (if present) + first Torrent #2 (if present)
+        var scFirst = null;
+        for (var si = 0; si < httpStreams.length; si++) {
+            if ((httpStreams[si].sourceProvider || "") === "StreamingCommunity") {
+                scFirst = httpStreams[si];
+                break;
+            }
+        }
+        if (scFirst) {
+            finalOutput.push(cloneEntry(scFirst, "01 • Top", "01 • " + scFirst.name));
+        }
+        if (torrentStreams.length > 0) {
+            var firstTor = torrentStreams[0];
+            var firstTorClean = firstTor.name.replace(/^Torrent\s*•\s*/i, "");
+            finalOutput.push(cloneEntry(firstTor, "01 • Top", "02 • Torrent • " + firstTorClean));
+        }
+
+        // Sections 02..06 by resolution: within each resolution, Torrents first (in EasyStreams order), then HTTP (by score)
+        var sectionOrder = ["02 • 4K", "03 • 1440p", "04 • 1080p", "05 • 720p", "06 • 480p"];
+        for (var secIdx = 0; secIdx < sectionOrder.length; secIdx++) {
+            var secName = sectionOrder[secIdx];
+            var secTorCount = 0;
+            for (var ti = 0; ti < torrentStreams.length; ti++) {
+                if (resSectionForQuality(torrentStreams[ti].quality) === secName) {
+                    secTorCount++;
+                    var tPad = String(secTorCount).padStart(2, "0");
+                    var tClean = torrentStreams[ti].name.replace(/^Torrent\s*•\s*/i, "");
+                    finalOutput.push(cloneEntry(torrentStreams[ti], secName, "[1-TOR " + tPad + "] " + tClean));
+                }
+            }
+            var secHttpCount = 0;
+            for (var hi = 0; hi < httpStreams.length; hi++) {
+                if (resSectionForQuality(httpStreams[hi].quality) === secName) {
+                    secHttpCount++;
+                    var hPad = String(secHttpCount).padStart(2, "0");
+                    finalOutput.push(cloneEntry(httpStreams[hi], secName, "[2-HTTP " + hPad + "] " + httpStreams[hi].name));
+                }
+            }
+        }
+
+        return finalOutput;
     } catch (err) {
         console.error("[Stream4Me] Aggregation failed:", err && err.message ? err.message : err);
         return [];
