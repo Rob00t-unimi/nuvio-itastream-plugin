@@ -489,14 +489,36 @@ async function resolveVixCloudEmbed(embedUrl, refererUrl) {
     var finalUrl = parsedPlaylist.origin + parsedPlaylist.pathname + (qs ? "?" + qs : "");
 
     var m3u8Text = "";
+    var actualDurationMin = null;
     try {
         m3u8Text = await fetchText(finalUrl, { "Referer": parsedEmbed.origin + "/" });
+        var videoLine = null;
+        var mLines = m3u8Text.split(/\r?\n/);
+        for (var li = 0; li < mLines.length; li++) {
+            var ln = mLines[li].trim();
+            if (ln.indexOf("http") === 0 && ln.indexOf("type=video") !== -1) {
+                videoLine = ln;
+                break;
+            }
+        }
+        if (videoLine) {
+            var vPl = await fetchText(videoLine, { "Referer": parsedEmbed.origin + "/" });
+            var extinfRegex = /#EXTINF:([0-9.]+)/g;
+            var em, totalSec = 0;
+            while ((em = extinfRegex.exec(vPl)) !== null) {
+                totalSec += parseFloat(em[1]);
+            }
+            if (totalSec > 0) actualDurationMin = totalSec / 60;
+        }
     } catch (e) {}
+
+    var metrics = parseM3u8Metadata(m3u8Text, canPlayFHD);
+    metrics.actualDurationMin = actualDurationMin;
 
     return {
         url: finalUrl,
         embedOrigin: parsedEmbed.origin,
-        metrics: parseM3u8Metadata(m3u8Text, canPlayFHD)
+        metrics: metrics
     };
 }
 
@@ -730,11 +752,19 @@ async function scrapeAnimeUnity(host, type, season, episode, meta) {
 
     var queries = [meta.title, meta.enTitle, meta.originalTitle].filter(Boolean);
     var records = [];
+    var seenIds = {};
     for (var q = 0; q < queries.length; q++) {
         try {
             var json = await fetchJson(host + "/api/archive?query=" + encodeURIComponent(queries[q]), { "Referer": host + "/", "X-Requested-With": "XMLHttpRequest" });
             var data = (json && json.data) || [];
-            if (Array.isArray(data) && data.length > 0) { records = data; break; }
+            if (Array.isArray(data)) {
+                for (var di = 0; di < data.length; di++) {
+                    if (data[di] && !seenIds[data[di].id]) {
+                        seenIds[data[di].id] = true;
+                        records.push(data[di]);
+                    }
+                }
+            }
         } catch (e) {}
     }
     if (!records.length) return [];
@@ -792,6 +822,11 @@ async function scrapeAnimeUnity(host, type, season, episode, meta) {
             var resolved = await resolveVixCloudEmbed(embedUrl, epPageUrl);
             if (!resolved) continue;
 
+            if (type === "movie" && meta.runtime && meta.runtime >= 45 && resolved.metrics.actualDurationMin && resolved.metrics.actualDurationMin < meta.runtime * 0.45) {
+                console.warn("[AnimeUnity] Skipping broken/truncated stream (" + resolved.metrics.actualDurationMin.toFixed(1) + "m vs expected " + meta.runtime + "m)");
+                continue;
+            }
+
             var isDubIta = Number(rec.dub || 0) === 1 || /\(ita\)/i.test((rec.title || "") + " " + (rec.title_eng || ""));
             if (!isDubIta && resolved.metrics.audioLanguages.length === 0) {
                 resolved.metrics.audioLanguages = ["JPN"];
@@ -842,7 +877,7 @@ async function scrapeAnimeWorld(host, type, season, episode, meta) {
                     links.push({ href: href, title: title });
                 }
             }
-            if (links.length > 0) break;
+            if (links.length > 0 && q > 0) break;
         } catch (e) {}
     }
     if (!links.length) return [];
@@ -959,7 +994,7 @@ async function scrapeAnimeSaturn(host, type, season, episode, meta) {
                     cards.push({ href: href, title: title, sub: sub });
                 }
             }
-            if (cards.length > 0) break;
+            if (cards.length > 0 && q > 0) break;
         } catch (e) {}
     }
     if (!cards.length) return [];
