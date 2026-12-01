@@ -16,18 +16,33 @@ var EASYSTREAMS_TIMEOUT_MS = 5000;
 var BANDWIDTH_TEST_URL = "https://speed.cloudflare.com/__down?bytes=500000";
 var BANDWIDTH_TIMEOUT_MS = 2200;
 var BANDWIDTH_CACHE_TTL_MS = 5 * 60 * 1000;
-var _cachedBandwidthMbps = null;
-var _cachedBandwidthAt = 0;
-var _bandwidthInFlight = null;
 
-async function estimateCurrentBandwidthMbps() {
-    var now = Date.now();
-    if (_cachedBandwidthMbps !== null && (now - _cachedBandwidthAt) < BANDWIDTH_CACHE_TTL_MS) {
-        return _cachedBandwidthMbps;
+function getBandwidthState() {
+    if (typeof globalThis !== "undefined") {
+        if (!globalThis.__ITASTREAM_BW_STATE) {
+            globalThis.__ITASTREAM_BW_STATE = { mbps: null, at: 0, inFlight: null };
+        }
+        return globalThis.__ITASTREAM_BW_STATE;
     }
-    if (_bandwidthInFlight) return _bandwidthInFlight;
+    return { mbps: null, at: 0, inFlight: null };
+}
 
-    _bandwidthInFlight = (async function() {
+async function estimateCurrentBandwidthMbps(delayMs) {
+    var state = getBandwidthState();
+    var now = Date.now();
+    if (state.mbps !== null && (now - state.at) < BANDWIDTH_CACHE_TTL_MS) {
+        return state.mbps;
+    }
+    if (state.inFlight) return state.inFlight;
+
+    state.inFlight = (async function() {
+        if (delayMs && delayMs > 0) {
+            await new Promise(function(resolve) { setTimeout(resolve, delayMs); });
+            var recheckNow = Date.now();
+            if (state.mbps !== null && (recheckNow - state.at) < BANDWIDTH_CACHE_TTL_MS) {
+                return state.mbps;
+            }
+        }
         var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
         var timer = controller ? setTimeout(function() { controller.abort(); }, BANDWIDTH_TIMEOUT_MS) : null;
         try {
@@ -37,7 +52,7 @@ async function estimateCurrentBandwidthMbps() {
                 headers: { "Cache-Control": "no-cache" },
                 signal: controller ? controller.signal : undefined
             });
-            if (!res || !res.ok) return _cachedBandwidthMbps;
+            if (!res || !res.ok) return state.mbps;
             var tHeaders = Date.now();
             var byteLen = 0;
             if (typeof res.arrayBuffer === "function") {
@@ -48,24 +63,24 @@ async function estimateCurrentBandwidthMbps() {
                 byteLen = txt ? txt.length : 0;
             }
             var tEnd = Date.now();
-            if (byteLen <= 0) return _cachedBandwidthMbps;
+            if (byteLen <= 0) return state.mbps;
             var dlMs = tEnd - tHeaders;
             if (dlMs < 15) dlMs = Math.max(15, tEnd - t0);
             var mbps = (byteLen * 8) / (dlMs / 1000) / 1000000;
             if (isFinite(mbps) && mbps > 0) {
-                _cachedBandwidthMbps = Number(mbps.toFixed(1));
-                _cachedBandwidthAt = Date.now();
+                state.mbps = Number(mbps.toFixed(1));
+                state.at = Date.now();
             }
-            return _cachedBandwidthMbps;
+            return state.mbps;
         } catch (e) {
-            return _cachedBandwidthMbps;
+            return state.mbps;
         } finally {
             if (timer) clearTimeout(timer);
-            _bandwidthInFlight = null;
+            state.inFlight = null;
         }
     })();
 
-    return _bandwidthInFlight;
+    return state.inFlight;
 }
 var DEFAULT_HOSTS = {
     streamingcommunity: "https://streamingcommunityz.mov",
@@ -1503,7 +1518,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         var addonPromise = fetchEasyStreamsAddon(tmdbId, type, season, episode, meta);
-        var bwPromise = estimateCurrentBandwidthMbps();
+        var bwDelayMs = mode === "torrent" ? 900 : (mode === "http" ? 1800 : 0);
+        var bwPromise = estimateCurrentBandwidthMbps(bwDelayMs);
         var settled = await Promise.allSettled(directTasks);
         var addonData = await addonPromise;
         var userBandwidthMbps = await bwPromise;
@@ -1575,7 +1591,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var bwTag = "rete ~" + userBandwidthMbps.toFixed(1) + " Mbps";
                 var langStr = String(copy.language || "");
                 if (streamMbps !== null) {
-                    var suffix = streamMbps > (userBandwidthMbps * 0.85)
+                    var suffix = streamMbps > userBandwidthMbps
                         ? (" \u26A0\uFE0F (" + bwTag + ")")
                         : (" (" + bwTag + ")");
                     copy.language = langStr ? (langStr + suffix) : suffix.trim();
