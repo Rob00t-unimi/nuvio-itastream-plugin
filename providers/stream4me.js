@@ -1715,7 +1715,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             var tSeeds = seedResults[0] || {};
             var hSeeds = seedResults[1] || {};
 
-            for (var ts = 0; ts < rawTorrents.length; ts++) {
+            var totalRaw = rawTorrents.length;
+            for (var ts = 0; ts < totalRaw; ts++) {
                 var rTor = rawTorrents[ts];
                 var rHash = String(rTor.infoHash || "").toLowerCase();
                 var s1 = typeof tSeeds[rHash] === "number" ? tSeeds[rHash] : -1;
@@ -1732,14 +1733,17 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 } else {
                     rTor._seeds = -1;
                 }
+                var esRankScore = ((totalRaw - ts) / totalRaw) * 60;
+                var seedScore = rTor._seeds > 0
+                    ? Math.min(40, Math.round((Math.log(rTor._seeds + 1) / Math.LN2) * 7.5))
+                    : 8;
+                rTor._combinedScore = esRankScore + seedScore;
                 rTor._origIdx = ts;
                 torrentStreams.push(rTor);
             }
 
             torrentStreams.sort(function(a, b) {
-                var aTier = a._seeds >= 3 ? 0 : (a._seeds >= 1 ? 1 : 2);
-                var bTier = b._seeds >= 3 ? 0 : (b._seeds >= 1 ? 1 : 2);
-                if (aTier !== bTier) return aTier - bTier;
+                if (b._combinedScore !== a._combinedScore) return b._combinedScore - a._combinedScore;
                 return a._origIdx - b._origIdx;
             });
         } else {
@@ -1758,6 +1762,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             }
             delete copy._sources;
             delete copy._seeds;
+            delete copy._combinedScore;
             delete copy._origIdx;
             return copy;
         }
