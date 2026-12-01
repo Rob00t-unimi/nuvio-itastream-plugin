@@ -1442,6 +1442,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             return (b.importanceScore || 0) - (a.importanceScore || 0);
         });
 
+        for (var hi = 0; hi < httpStreams.length; hi++) {
+            var hPad = String(hi + 1).padStart(2, "0");
+            httpStreams[hi].name = "[HTTP " + hPad + "] " + httpStreams[hi].name;
+        }
+
         var torrentStreams = [];
         var seenHashes = {};
         if (addonData && Array.isArray(addonData.torrent)) {
@@ -1450,6 +1455,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var hKey = String(tor.infoHash || "").toLowerCase();
                 if (hKey && !seenHashes[hKey]) {
                     seenHashes[hKey] = true;
+                    var tPad = String(torrentStreams.length + 1).padStart(2, "0");
+                    tor.name = "[TOR " + tPad + "] " + tor.name.replace(/^Torrent\s*•\s*/i, "");
                     torrentStreams.push(tor);
                 }
             }
