@@ -1514,7 +1514,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             for (var ti = 0; ti < torrentStreams.length; ti++) {
                 var tPad = String(ti + 1).padStart(2, "0");
                 var tPrefix = mode === "all" ? ("[1-TOR " + tPad + "] ") : ("[" + tPad + "] ");
-                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + torrentStreams[ti].name));
+                var tName = mode === "torrent"
+                    ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
+                    : torrentStreams[ti].name;
+                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName));
             }
         }
 
