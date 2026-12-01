@@ -452,7 +452,8 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         quality: metrics.qualityLabel,
         size: metrics.mbps ? (metrics.mbps + " Mbps") : undefined,
         language: langDetails.join(" • "),
-        provider: providerName,
+        provider: "Stream4Me",
+        sourceProvider: providerName,
         type: type,
         importanceScore: importance.score,
         matchConfidence: importance.matchConfidence,
@@ -1317,7 +1318,8 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
                 quality: q.label,
                 size: sizeStr,
                 language: metaParts.join(" • "),
-                provider: "EasyJack",
+                provider: "Stream4Me",
+                sourceProvider: "EasyJack",
                 type: "torrent",
                 behaviorHints: st.behaviorHints || undefined
             });
@@ -1413,7 +1415,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                     var baseUrlKey = String(item.url || "").split("?")[0];
                     if (baseUrlKey && !seenUrls[baseUrlKey]) {
                         seenUrls[baseUrlKey] = true;
-                        directProviders[normalizeProviderKey(item.provider)] = true;
+                        directProviders[normalizeProviderKey(item.sourceProvider || item.provider)] = true;
                         httpStreams.push(item);
                     }
                 }
@@ -1424,7 +1426,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             for (var k = 0; k < addonData.http.length; k++) {
                 var aItem = addonData.http[k];
                 var aUrlKey = String(aItem.url || "").split("?")[0];
-                var aProvKey = normalizeProviderKey(aItem.provider);
+                var aProvKey = normalizeProviderKey(aItem.sourceProvider || aItem.provider);
                 if (directProviders[aProvKey] || (aUrlKey && seenUrls[aUrlKey])) {
                     continue;
                 }
@@ -1434,8 +1436,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         httpStreams.sort(function(a, b) {
-            var aIsSc = a.provider === "StreamingCommunity" ? 1 : 0;
-            var bIsSc = b.provider === "StreamingCommunity" ? 1 : 0;
+            var aIsSc = (a.sourceProvider || a.provider) === "StreamingCommunity" ? 1 : 0;
+            var bIsSc = (b.sourceProvider || b.provider) === "StreamingCommunity" ? 1 : 0;
             if (aIsSc !== bIsSc) return bIsSc - aIsSc;
             return (b.importanceScore || 0) - (a.importanceScore || 0);
         });
