@@ -1,11 +1,13 @@
 # NuvioTV Stream4Me Italian Providers
 
-Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/NuvioTV) and NuvioMobile, built around `Stream4me/addon` domain discovery, HLS/MP4 inspection, JS hoster resolvers, and global weighted stream importance ranking.
+Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/NuvioTV) and NuvioMobile, combining Stream4Me direct scrapers with an optional EasyStreams Addon bridge (HTTP + Torrent), deduplication, and deterministic HTTP-first ordering.
 
 ## Architecture
 
-- **`stream4me` (`providers/stream4me.js`, enabled by default)**: Runs all active providers in parallel (`StreamingCommunity`, `VixSrc`, `AnimeUnity`, `AnimeWorld`, `AnimeSaturn`), evaluates every stream with `computeStreamImportance()`, and returns a single globally sorted list by descending `importanceScore`.
-- **Hoster Resolver Engine**: Includes a pure-JS Dean Edwards `p,a,c,k,e,d` unpacker (`unpackPacker`) and resolvers for `VixCloud`, `SuperVideo`, `Dropload`, `MixDrop`, and `Streamtape`.
+- **`stream4me` (`providers/stream4me.js`, enabled by default)**:
+  - Runs direct providers in parallel (`StreamingCommunity`, `VixSrc`, `AltadefinizioneStreaming`, `AnimeUnity`, `AnimeWorld`, `AnimeSaturn`) and queries the configured EasyStreams Addon (`SCRAPER_SETTINGS.easyStreamsUrl` with built-in default fallback and 5s timeout).
+  - Deduplicates overlapping HTTP providers (preferring direct `Stream4Me` entries with M3U8 inspection and dual-threshold duration validation) and deduplicates Torrents by `infoHash`.
+  - Returns **all HTTP streams first** (`StreamingCommunity` always #1 when present, remaining HTTP streams sorted descending by `computeStreamImportance`), followed by **all Torrent streams** in EasyStreams' configured order.
 - **Standalone scrapers** (`streamingcommunity`, `vixsrc`, `animeunity`): Available in `manifest.json` with `enabled: false` by default to avoid duplicate execution.
 
 ## Installation
@@ -15,14 +17,14 @@ Native `NUVIO_JS` plugin repository for [NuvioTV](https://github.com/NuvioMedia/
    ```text
    https://raw.githubusercontent.com/Rob00t-unimi/nuvio-streamingcommunity-plugin/main/manifest.json
    ```
-3. Keep **Stream4Me** enabled.
+3. Keep **Stream4Me** enabled (and disable any standalone EasyStreams Addon in Nuvio to avoid duplicate results).
 
 ## Scoring Criteria
 
-`computeStreamImportance` ranks streams on a weighted scale combining:
+`computeStreamImportance` ranks HTTP streams on a weighted scale combining:
 1. Audio/subtitle alignment with `ITA`
 2. Real video resolution (`4K` > `1080p` > `720p` > `480p`)
 3. Peak bitrate (`BANDWIDTH` in Mbps)
 4. Multi-audio track count
 5. Multi-subtitle track count
-6. Adaptive HLS rendition support and provider reliability weight
+6. Adaptive HLS rendition support, provider reliability weight, and metadata `matchConfidence`

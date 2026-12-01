@@ -10,6 +10,8 @@
 var CHANNELS_JSON_URL = "https://raw.githubusercontent.com/Stream4me/addon/master/channels.json";
 var ADS_DOMAINS_JSON_URL = "https://raw.githubusercontent.com/realbestia1/domains/refs/heads/main/domains.json";
 var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e19897b8ae3d4a21";
+var DEFAULT_EASYSTREAMS_URL = "https://easystreams.realbestia.com/eyJzdHJlYW1QcmVmZXJlbmNlIjoiaHR0cCIsImRpc2FibGVkUHJvdmlkZXJzIjoidmlkeGdvLGFsdGFkZWZpbml6aW9uZXN0cmVhbWluZyxhbmltZXVuaXR5LHN0cmVhbWluZ2NvbW11bml0eSx2aWRmYXN0LGNpbmVqb3lkdWFsIn0/manifest.json";
+var EASYSTREAMS_TIMEOUT_MS = 5000;
 var DEFAULT_HOSTS = {
     streamingcommunity: "https://streamingcommunityz.mov",
     vixsrc: "https://vixsrc.to",
@@ -188,7 +190,7 @@ async function getTmdbMeta(tmdbId, mediaType) {
 
     var endpoint = mediaType === "tv" ? "tv" : "movie";
     var itUrl = "https://api.themoviedb.org/3/" + endpoint + "/" + encodeURIComponent(String(tmdbId)) +
-        "?api_key=" + encodeURIComponent(apiKey) + "&language=it-IT";
+        "?api_key=" + encodeURIComponent(apiKey) + "&language=it-IT&append_to_response=external_ids";
     var data = await fetchJson(itUrl);
     if (!data) return null;
 
@@ -199,6 +201,8 @@ async function getTmdbMeta(tmdbId, mediaType) {
         var enData = await fetchJson(enUrl);
         enTitle = (enData && (enData.title || enData.name)) || "";
     } catch (e) {}
+
+    var imdbId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id) || null;
 
     var genres = Array.isArray(data.genres) ? data.genres : [];
     var isAnimation = false;
@@ -218,6 +222,7 @@ async function getTmdbMeta(tmdbId, mediaType) {
 
     return {
         tmdbId: Number(tmdbId),
+        imdbId: imdbId,
         title: data.title || data.name || "",
         enTitle: enTitle,
         originalTitle: data.original_title || data.original_name || "",
@@ -1187,6 +1192,186 @@ async function scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, met
     })];
 }
 
+// --- EasyStreams Addon Bridge (HTTP + Torrent with silent timeout fallback) ---
+function getEasyStreamsBaseUrl() {
+    var raw = "";
+    try {
+        if (globalThis.SCRAPER_SETTINGS && globalThis.SCRAPER_SETTINGS.easyStreamsUrl) {
+            raw = String(globalThis.SCRAPER_SETTINGS.easyStreamsUrl).trim();
+        }
+    } catch (e) {}
+    if (!raw) raw = DEFAULT_EASYSTREAMS_URL;
+    if (!raw) return null;
+    return raw.replace(/\/manifest\.json\/?$/i, "").replace(/\/+$/, "");
+}
+
+function parseEasyStreamsFlags(text) {
+    var langs = [];
+    var seen = {};
+    var add = function(code) {
+        if (code && !seen[code]) { seen[code] = true; langs.push(code); }
+    };
+    if (/🇮🇹|\bITA\b|\bItalian\b/i.test(text)) add("ITA");
+    if (/🇬🇧|🇺🇸|\bENG\b|\bEnglish\b/i.test(text)) add("ENG");
+    if (/🇯🇵|\bJPN\b|\bJapanese\b/i.test(text)) add("JPN");
+    if (/🇪🇸|\bSPA\b|\bSpanish\b/i.test(text)) add("SPA");
+    if (/🇫🇷|\bFRE\b|\bFrench\b/i.test(text)) add("FRE");
+    if (/🇩🇪|\bGER\b|\bGerman\b/i.test(text)) add("GER");
+    return langs;
+}
+
+function parseQualityFromText(text) {
+    if (/2160p|\b4K\b|\bUHD\b/i.test(text)) return { h: 2160, label: "4K" };
+    if (/1440p/i.test(text)) return { h: 1440, label: "1440p" };
+    if (/1080p|\bFHD\b/i.test(text)) return { h: 1080, label: "1080p" };
+    if (/720p|\bHD\b/i.test(text)) return { h: 720, label: "720p" };
+    if (/480p|\bSD\b/i.test(text)) return { h: 480, label: "480p" };
+    return { h: 720, label: "720p" };
+}
+
+function formatBytesToSize(bytes) {
+    if (!bytes || isNaN(bytes) || bytes <= 0) return null;
+    var gb = bytes / (1024 * 1024 * 1024);
+    if (gb >= 1) return gb.toFixed(2) + " GB";
+    var mb = bytes / (1024 * 1024);
+    return mb.toFixed(0) + " MB";
+}
+
+function buildMagnetUri(infoHash, title, sources) {
+    var uri = "magnet:?xt=urn:btih:" + encodeURIComponent(infoHash);
+    if (title) uri += "&dn=" + encodeURIComponent(title);
+    if (Array.isArray(sources)) {
+        for (var i = 0; i < sources.length; i++) {
+            var s = String(sources[i] || "");
+            if (s.indexOf("tracker:") === 0) {
+                uri += "&tr=" + encodeURIComponent(s.slice(8));
+            }
+        }
+    }
+    return uri;
+}
+
+async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
+    var baseUrl = getEasyStreamsBaseUrl();
+    if (!baseUrl) return { http: [], torrent: [] };
+
+    var stremioType = type === "tv" ? "series" : "movie";
+    var idPart = (meta && meta.imdbId) ? meta.imdbId : ("tmdb:" + tmdbId);
+    if (type === "tv") idPart += ":" + season + ":" + episode;
+    var endpoint = baseUrl + "/stream/" + stremioType + "/" + encodeURIComponent(idPart) + ".json";
+
+    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = controller ? setTimeout(function() { controller.abort(); }, EASYSTREAMS_TIMEOUT_MS) : null;
+
+    var payload = null;
+    try {
+        var res = await fetch(endpoint, {
+            method: "GET",
+            headers: { "User-Agent": USER_AGENT, "Accept": "application/json" },
+            signal: controller ? controller.signal : undefined
+        });
+        if (res && res.ok) payload = await res.json();
+    } catch (e) {
+        return { http: [], torrent: [] };
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+
+    var rawStreams = (payload && Array.isArray(payload.streams)) ? payload.streams : [];
+    var httpList = [];
+    var torrentList = [];
+
+    for (var i = 0; i < rawStreams.length; i++) {
+        var st = rawStreams[i];
+        if (!st) continue;
+
+        var rawName = String(st.name || "");
+        var rawDesc = String(st.description || st.title || "");
+        var combinedText = rawName + "\n" + rawDesc;
+        var q = parseQualityFromText(combinedText);
+        var langs = parseEasyStreamsFlags(combinedText);
+        var isMultiAudio = langs.length > 1;
+        var hasIta = langs.indexOf("ITA") !== -1;
+
+        if (st.infoHash) {
+            var fname = (st.behaviorHints && st.behaviorHints.filename) || rawDesc.split(/\r?\n/)[0].replace(/^📁\s*/, "") || meta.title || st.infoHash;
+            var sizeMatch = rawDesc.match(/💾\s*([0-9.]+\s*(?:GB|MB))/i);
+            var sizeStr = sizeMatch ? sizeMatch[1] : formatBytesToSize(st.behaviorHints && st.behaviorHints.videoSize);
+            var qualityTagMatch = rawDesc.match(/🎥\s*([^\n📺🎞️]+)/);
+            var codecMatch = rawDesc.match(/🎞️\s*([^\n🎧🗣️]+)/);
+            var audioMatch = rawDesc.match(/🎧\s*([^\n🗣️💾]+)/);
+
+            var langTag = hasIta ? "ITA" : (langs[0] || "MULTI");
+            if (isMultiAudio) langTag += " • Multi-Audio";
+
+            var metaParts = [langTag];
+            if (qualityTagMatch) metaParts.push(qualityTagMatch[1].trim());
+            if (codecMatch) metaParts.push(codecMatch[1].trim());
+            if (audioMatch) metaParts.push(audioMatch[1].trim());
+            if (sizeStr) metaParts.push(sizeStr);
+
+            torrentList.push({
+                name: "EasyJack [" + langTag + "]",
+                title: fname,
+                url: buildMagnetUri(st.infoHash, fname, st.sources),
+                infoHash: st.infoHash,
+                quality: q.label,
+                size: sizeStr,
+                language: metaParts.join(" • "),
+                provider: "EasyJack",
+                type: "torrent",
+                behaviorHints: st.behaviorHints || undefined
+            });
+        } else if (st.url && /^https?:\/\//i.test(String(st.url))) {
+            var provMatch = rawDesc.match(/🔍\s*([^\n📡]+)/) || rawName.match(/^([A-Za-z0-9]+)/);
+            var providerLabel = (provMatch ? provMatch[1].trim() : "EasyStreams").replace(/\s*-\s*CDN$/i, "");
+            var isSubIta = /\bsub[-_\s]?ita\b/i.test(combinedText) && !hasIta;
+
+            var metrics = {
+                maxHeight: q.h,
+                qualityLabel: q.label,
+                maxBandwidthBps: q.h >= 1080 ? 2200000 : 1400000,
+                mbps: null,
+                renditionCount: 1,
+                audioLanguages: langs.length > 0 ? langs : (isSubIta ? ["JPN"] : ["ITA"]),
+                audioTrackCount: langs.length || 1,
+                isMultiAudio: isMultiAudio,
+                subtitleLanguages: isSubIta ? ["ITA"] : [],
+                subtitleTrackCount: isSubIta ? 1 : 0,
+                isMultiSub: false
+            };
+
+            var imp = computeStreamImportance(metrics, {
+                preferredLang: "ITA",
+                subItaFlag: isSubIta,
+                providerWeight: 20,
+                matchConfidence: "certain",
+                matchPenalty: 0
+            });
+
+            var reqHeaders = (st.behaviorHints && st.behaviorHints.proxyHeaders && st.behaviorHints.proxyHeaders.request) || { "User-Agent": USER_AGENT };
+            var epSuffix = type === "tv" ? (" S" + String(season).padStart(2, "0") + "E" + String(episode).padStart(2, "0")) : "";
+            httpList.push(buildResultEntry(
+                providerLabel,
+                metrics,
+                imp,
+                isSubIta,
+                meta.title || "",
+                epSuffix,
+                st.url,
+                /\.m3u8/i.test(st.url) ? "hls" : "mp4",
+                reqHeaders
+            ));
+        }
+    }
+
+    return { http: httpList, torrent: torrentList };
+}
+
+function normalizeProviderKey(name) {
+    return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
 async function getStreams(tmdbId, mediaType, season, episode) {
     if (!tmdbId) return [];
 
@@ -1202,33 +1387,74 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         var hosts = results[1];
         if (!meta || !meta.title) return [];
 
-        var tasks = [
+        var directTasks = [
             scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta),
             scrapeVixSrc(hosts.vixsrc, tmdbId, type, season, episode),
             scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, meta)
         ];
 
         if (meta.isAnimation) {
-            tasks.push(scrapeAnimeUnity(hosts.animeunity, type, season, episode, meta));
-            tasks.push(scrapeAnimeWorld(hosts.animeworld, type, season, episode, meta));
-            tasks.push(scrapeAnimeSaturn(hosts.animesaturn, type, season, episode, meta));
+            directTasks.push(scrapeAnimeUnity(hosts.animeunity, type, season, episode, meta));
+            directTasks.push(scrapeAnimeWorld(hosts.animeworld, type, season, episode, meta));
+            directTasks.push(scrapeAnimeSaturn(hosts.animesaturn, type, season, episode, meta));
         }
 
-        var settled = await Promise.allSettled(tasks);
-        var combined = [];
+        var addonPromise = fetchEasyStreamsAddon(tmdbId, type, season, episode, meta);
+        var settled = await Promise.allSettled(directTasks);
+        var addonData = await addonPromise;
+
+        var httpStreams = [];
+        var seenUrls = {};
+        var directProviders = {};
+
         for (var i = 0; i < settled.length; i++) {
             if (settled[i].status === "fulfilled" && Array.isArray(settled[i].value)) {
                 for (var j = 0; j < settled[i].value.length; j++) {
-                    combined.push(settled[i].value[j]);
+                    var item = settled[i].value[j];
+                    var baseUrlKey = String(item.url || "").split("?")[0];
+                    if (baseUrlKey && !seenUrls[baseUrlKey]) {
+                        seenUrls[baseUrlKey] = true;
+                        directProviders[normalizeProviderKey(item.provider)] = true;
+                        httpStreams.push(item);
+                    }
                 }
             }
         }
 
-        combined.sort(function(a, b) {
+        if (addonData && Array.isArray(addonData.http)) {
+            for (var k = 0; k < addonData.http.length; k++) {
+                var aItem = addonData.http[k];
+                var aUrlKey = String(aItem.url || "").split("?")[0];
+                var aProvKey = normalizeProviderKey(aItem.provider);
+                if (directProviders[aProvKey] || (aUrlKey && seenUrls[aUrlKey])) {
+                    continue;
+                }
+                if (aUrlKey) seenUrls[aUrlKey] = true;
+                httpStreams.push(aItem);
+            }
+        }
+
+        httpStreams.sort(function(a, b) {
+            var aIsSc = a.provider === "StreamingCommunity" ? 1 : 0;
+            var bIsSc = b.provider === "StreamingCommunity" ? 1 : 0;
+            if (aIsSc !== bIsSc) return bIsSc - aIsSc;
             return (b.importanceScore || 0) - (a.importanceScore || 0);
         });
 
-        return combined;
+        var torrentStreams = [];
+        var seenHashes = {};
+        if (addonData && Array.isArray(addonData.torrent)) {
+            for (var t = 0; t < addonData.torrent.length; t++) {
+                var tor = addonData.torrent[t];
+                var hKey = String(tor.infoHash || "").toLowerCase();
+                if (hKey && !seenHashes[hKey]) {
+                    seenHashes[hKey] = true;
+                    torrentStreams.push(tor);
+                }
+            }
+        }
+
+        return httpStreams.concat(torrentStreams);
     } catch (err) {
         console.error("[Stream4Me] Aggregation failed:", err && err.message ? err.message : err);
         return [];
