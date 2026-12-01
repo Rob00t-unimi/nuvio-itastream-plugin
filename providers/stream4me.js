@@ -426,7 +426,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
         primaryLang = audioPrimary || "UNK";
     }
 
-    var langDetails = [primaryLang];
+    var langDetails = [String(type || "http").toUpperCase(), primaryLang];
     if (metrics.isMultiAudio && metrics.audioLanguages.length > 0) {
         langDetails.push("Multi-Audio (" + metrics.audioLanguages.join("/") + ")");
     }
@@ -447,7 +447,7 @@ function buildResultEntry(providerName, metrics, importance, subItaFlag, display
     titleParts.push("Score: " + importance.score);
 
     return {
-        name: providerName + " [" + String(type || "http").toUpperCase() + "]",
+        name: metrics.qualityLabel + " • " + primaryLang + " • " + providerName,
         title: (displayName ? (displayName + epSuffix + " ") : (epSuffix ? (epSuffix.trim() + " ") : "")) + "(" + titleParts.join(" | ") + ")",
         url: url,
         quality: metrics.qualityLabel,
@@ -1305,14 +1305,14 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
             var langTag = hasIta ? "ITA" : (langs[0] || "MULTI");
             if (isMultiAudio) langTag += " • Multi-Audio";
 
-            var metaParts = [langTag];
+            var metaParts = [];
+            if (qualityTagMatch) metaParts.push(qualityTagMatch[1].trim());
             if (codecMatch) metaParts.push(codecMatch[1].trim());
             if (audioMatch) metaParts.push(audioMatch[1].trim());
-
-            var sourceTag = qualityTagMatch ? (" [" + qualityTagMatch[1].trim() + "]") : "";
+            metaParts.push(langTag);
 
             torrentList.push({
-                name: "Torrent • EasyJack" + sourceTag,
+                name: q.label + " • " + langTag + " • Torrent",
                 title: fname,
                 url: buildMagnetUri(st.infoHash, fname, st.sources),
                 infoHash: st.infoHash,
@@ -1320,7 +1320,7 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
                 size: sizeStr,
                 language: metaParts.join(" • "),
                 provider: "ItaStream",
-                sourceProvider: "EasyJack",
+                sourceProvider: "Torrent",
                 type: "torrent",
                 behaviorHints: st.behaviorHints || undefined
             });
@@ -1483,17 +1483,15 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
-                var firstTorClean = firstTor.name.replace(/^Torrent\s*•\s*/i, "");
-                finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • Torrent • " + firstTorClean));
+                finalOutput.push(cloneEntry(firstTor, "ItaStream", "02 • " + firstTor.name));
             }
         }
 
         if (mode === "torrent" || mode === "all") {
             for (var ti = 0; ti < torrentStreams.length; ti++) {
                 var tPad = String(ti + 1).padStart(2, "0");
-                var tClean = torrentStreams[ti].name.replace(/^Torrent\s*•\s*/i, "");
                 var tPrefix = mode === "all" ? ("[1-TOR " + tPad + "] ") : ("[" + tPad + "] ");
-                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tClean));
+                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + torrentStreams[ti].name));
             }
         }
 
