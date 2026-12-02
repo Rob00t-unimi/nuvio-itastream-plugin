@@ -1270,6 +1270,18 @@ function buildMagnetUri(infoHash, title, sources) {
     return uri;
 }
 
+function createTimeoutSignal(timeoutMs) {
+    if (typeof setTimeout === "function" && typeof clearTimeout === "function" && typeof AbortController !== "undefined") {
+        var controller = new AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, timeoutMs);
+        return {
+            signal: controller.signal,
+            clear: function() { clearTimeout(timer); }
+        };
+    }
+    return { signal: undefined, clear: function() {} };
+}
+
 async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
     var baseUrl = getEasyStreamsBaseUrl();
     if (!baseUrl) return { http: [], torrent: [] };
@@ -1279,21 +1291,20 @@ async function fetchEasyStreamsAddon(tmdbId, type, season, episode, meta) {
     if (type === "tv") idPart += ":" + season + ":" + episode;
     var endpoint = baseUrl + "/stream/" + stremioType + "/" + encodeURIComponent(idPart) + ".json";
 
-    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var timer = controller ? setTimeout(function() { controller.abort(); }, EASYSTREAMS_TIMEOUT_MS) : null;
+    var timeoutCtx = createTimeoutSignal(EASYSTREAMS_TIMEOUT_MS);
 
     var payload = null;
     try {
         var res = await fetch(endpoint, {
             method: "GET",
             headers: { "User-Agent": USER_AGENT, "Accept": "application/json" },
-            signal: controller ? controller.signal : undefined
+            signal: timeoutCtx.signal
         });
         if (res && res.ok) payload = await res.json();
     } catch (e) {
         return { http: [], torrent: [] };
     } finally {
-        if (timer) clearTimeout(timer);
+        timeoutCtx.clear();
     }
 
     var rawStreams = (payload && Array.isArray(payload.streams)) ? payload.streams : [];
@@ -1425,13 +1436,12 @@ async function fetchTorrentioSeeds(meta, type, season, episode) {
     var idPart = type === "tv" ? (meta.imdbId + ":" + season + ":" + episode) : meta.imdbId;
     var url = "https://torrentio.strem.fun/stream/" + stremioType + "/" + encodeURIComponent(idPart) + ".json";
 
-    var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var timer = controller ? setTimeout(function() { controller.abort(); }, 3500) : null;
+    var timeoutCtx = createTimeoutSignal(3500);
     try {
         var res = await fetch(url, {
             method: "GET",
             headers: { "User-Agent": USER_AGENT, "Accept": "application/json" },
-            signal: controller ? controller.signal : undefined
+            signal: timeoutCtx.signal
         });
         if (!res || !res.ok) return seedMap;
         var json = await res.json();
@@ -1450,7 +1460,7 @@ async function fetchTorrentioSeeds(meta, type, season, episode) {
     } catch (e) {
         return seedMap;
     } finally {
-        if (timer) clearTimeout(timer);
+        timeoutCtx.clear();
     }
     return seedMap;
 }
@@ -1584,13 +1594,12 @@ async function fetchHttpTrackerSeeds(torrentList) {
 
     var tasks = trackers.map(function(tr) {
         return (async function() {
-            var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-            var timer = controller ? setTimeout(function() { controller.abort(); }, 2000) : null;
+            var timeoutCtx = createTimeoutSignal(2000);
             try {
                 var res = await fetch(tr + "?" + query, {
                     method: "GET",
                     headers: { "User-Agent": USER_AGENT },
-                    signal: controller ? controller.signal : undefined
+                    signal: timeoutCtx.signal
                 });
                 if (!res || !res.ok || typeof res.arrayBuffer !== "function") return {};
                 var buf = await res.arrayBuffer();
@@ -1598,7 +1607,7 @@ async function fetchHttpTrackerSeeds(torrentList) {
             } catch (e) {
                 return {};
             } finally {
-                if (timer) clearTimeout(timer);
+                timeoutCtx.clear();
             }
         })();
     });
