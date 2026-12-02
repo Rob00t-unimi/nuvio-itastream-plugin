@@ -1810,8 +1810,9 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         if (mode === "torrent" || mode === "all") {
-            for (var ti = 0; ti < torrentStreams.length; ti++) {
-                var tPrefix = mode === "all" ? zwPrefix(ti + 2) : zwPrefix(ti);
+            var torStart = (mode === "all" && torrentStreams.length > 0) ? 1 : 0;
+            for (var ti = torStart; ti < torrentStreams.length; ti++) {
+                var tPrefix = mode === "all" ? zwPrefix(ti + 1) : zwPrefix(ti);
                 var tName = mode === "torrent"
                     ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
                     : torrentStreams[ti].name;
@@ -1820,9 +1821,12 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         if (mode === "http" || mode === "all") {
-            var httpOffset = mode === "all" ? (torrentStreams.length + 2) : 0;
+            var httpOffset = mode === "all" ? (Math.max(0, torrentStreams.length - 1) + 2) : 0;
+            var httpIdx = 0;
             for (var hi = 0; hi < httpStreams.length; hi++) {
-                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + hi) + httpStreams[hi].name));
+                if (mode === "all" && scFirst && httpStreams[hi] === scFirst) continue;
+                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + httpIdx) + httpStreams[hi].name));
+                httpIdx++;
             }
         }
 
