@@ -195,16 +195,6 @@ async function getTmdbMeta(tmdbId, mediaType) {
     var data = await fetchJson(itUrl);
     if (!data) return null;
 
-    var enTitle = "";
-    try {
-        var enUrl = "https://api.themoviedb.org/3/" + endpoint + "/" + encodeURIComponent(String(tmdbId)) +
-            "?api_key=" + encodeURIComponent(apiKey) + "&language=en-US";
-        var enData = await fetchJson(enUrl);
-        enTitle = (enData && (enData.title || enData.name)) || "";
-    } catch (e) {}
-
-    var imdbId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id) || null;
-
     var genres = Array.isArray(data.genres) ? data.genres : [];
     var isAnimation = false;
     for (var i = 0; i < genres.length; i++) {
@@ -213,6 +203,18 @@ async function getTmdbMeta(tmdbId, mediaType) {
             break;
         }
     }
+
+    var enTitle = "";
+    if (isAnimation) {
+        try {
+            var enUrl = "https://api.themoviedb.org/3/" + endpoint + "/" + encodeURIComponent(String(tmdbId)) +
+                "?api_key=" + encodeURIComponent(apiKey) + "&language=en-US";
+            var enData = await fetchJson(enUrl);
+            enTitle = (enData && (enData.title || enData.name)) || "";
+        } catch (e) {}
+    }
+
+    var imdbId = data.imdb_id || (data.external_ids && data.external_ids.imdb_id) || null;
 
     var runtime = null;
     if (endpoint === "movie" && typeof data.runtime === "number" && data.runtime > 0) {
@@ -1634,15 +1636,15 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     if (type === "tv" && (!season || !episode)) return [];
 
     try {
+        var mode = String(ITASTREAM_MODE || "all").toLowerCase();
         var results = await Promise.all([
             getTmdbMeta(tmdbId, type),
-            getChannelsConfig()
+            mode === "torrent" ? Promise.resolve(DEFAULT_HOSTS) : getChannelsConfig()
         ]);
         var meta = results[0];
         var hosts = results[1];
         if (!meta || !meta.title) return [];
 
-        var mode = String(ITASTREAM_MODE || "all").toLowerCase();
         var directTasks = [];
         if (mode === "top") {
             directTasks.push(scrapeStreamingCommunity(hosts.streamingcommunity, tmdbId, type, season, episode, meta));
@@ -1772,7 +1774,6 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             copy.provider = newProvider;
             copy.name = newName;
             if (copy._hideQualityInCard) {
-                delete copy.quality;
                 delete copy._hideQualityInCard;
             }
             delete copy._sources;
