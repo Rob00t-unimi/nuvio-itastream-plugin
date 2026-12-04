@@ -1813,42 +1813,39 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         var finalOutput = [];
+        var scFirst = null;
+        for (var si = 0; si < httpStreams.length; si++) {
+            if ((httpStreams[si].sourceProvider || "") === "StreamingCommunity") {
+                scFirst = httpStreams[si];
+                break;
+            }
+        }
 
         if (mode === "top" || mode === "all") {
-            var scFirst = null;
-            for (var si = 0; si < httpStreams.length; si++) {
-                if ((httpStreams[si].sourceProvider || "") === "StreamingCommunity") {
-                    scFirst = httpStreams[si];
-                    break;
-                }
-            }
             if (scFirst) {
-                finalOutput.push(decorateStreamUi(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name), "top", "#F59E0B", "DETAILED", true));
+                var topScName = mode === "all" ? scFirst.name : (zwPrefix(0) + scFirst.name);
+                finalOutput.push(decorateStreamUi(cloneEntry(scFirst, "ItaStream", topScName), "top", "#F59E0B", "DETAILED", true));
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
-                finalOutput.push(decorateStreamUi(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name), "top", "#F59E0B", "DETAILED", true));
+                var topTorName = mode === "all" ? firstTor.name : (zwPrefix(1) + firstTor.name);
+                finalOutput.push(decorateStreamUi(cloneEntry(firstTor, "ItaStream", topTorName), "top", "#F59E0B", "DETAILED", true));
             }
         }
 
         if (mode === "torrent" || mode === "all") {
-            var torStart = (mode === "all" && torrentStreams.length > 0) ? 1 : 0;
-            for (var ti = torStart; ti < torrentStreams.length; ti++) {
-                var tPrefix = mode === "all" ? zwPrefix(ti + 1) : zwPrefix(ti);
+            for (var ti = 0; ti < torrentStreams.length; ti++) {
                 var tName = mode === "torrent"
-                    ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
+                    ? zwPrefix(ti) + torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
                     : torrentStreams[ti].name;
-                finalOutput.push(decorateStreamUi(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName), "torrent", "#6366F1", "DETAILED", false));
+                finalOutput.push(decorateStreamUi(cloneEntry(torrentStreams[ti], "ItaStream", tName), "torrent", "#6366F1", "DETAILED", false));
             }
         }
 
         if (mode === "http" || mode === "all") {
-            var httpOffset = mode === "all" ? (Math.max(0, torrentStreams.length - 1) + 2) : 0;
-            var httpIdx = 0;
             for (var hi = 0; hi < httpStreams.length; hi++) {
-                if (mode === "all" && scFirst && httpStreams[hi] === scFirst) continue;
-                finalOutput.push(decorateStreamUi(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + httpIdx) + httpStreams[hi].name), "http", "#10B981", "COMPACT", false));
-                httpIdx++;
+                var hName = mode === "http" ? (zwPrefix(hi) + httpStreams[hi].name) : httpStreams[hi].name;
+                finalOutput.push(decorateStreamUi(cloneEntry(httpStreams[hi], "ItaStream", hName), "http", "#10B981", "COMPACT", false));
             }
         }
 
