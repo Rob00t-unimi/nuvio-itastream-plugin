@@ -1541,7 +1541,10 @@ function parseBencodeScrapeResponse(bytes) {
                 var k = keys[i];
                 var entry = root.files[k];
                 if (k.length === 40 && entry && typeof entry.complete === "number") {
-                    out[k] = entry.complete;
+                    out[k] = {
+                        seeds: entry.complete,
+                        peers: (typeof entry.incomplete === "number" && entry.incomplete >= 0) ? entry.incomplete : null
+                    };
                 }
             }
         }
@@ -1621,7 +1624,7 @@ async function fetchHttpTrackerSeeds(torrentList) {
         for (var k = 0; k < keys.length; k++) {
             var hk = keys[k];
             var val = map[hk];
-            if (typeof val === "number" && (seedMap[hk] === undefined || val > seedMap[hk])) {
+            if (val && typeof val.seeds === "number" && (seedMap[hk] === undefined || val.seeds > seedMap[hk].seeds)) {
                 seedMap[hk] = val;
             }
         }
@@ -1732,8 +1735,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var rTor = rawTorrents[ts];
                 var rHash = String(rTor.infoHash || "").toLowerCase();
                 var s1 = typeof tSeeds[rHash] === "number" ? tSeeds[rHash] : -1;
-                var s2 = typeof hSeeds[rHash] === "number" ? hSeeds[rHash] : -1;
+                var hEntry = hSeeds[rHash];
+                var s2 = (hEntry && typeof hEntry.seeds === "number") ? hEntry.seeds : -1;
                 var bestSeeds = (s1 >= 0 || s2 >= 0) ? Math.max(s1, s2) : null;
+                var bestPeers = (hEntry && typeof hEntry.peers === "number" && hEntry.peers >= 0) ? hEntry.peers : null;
 
                 if (bestSeeds !== null && bestSeeds <= 0) {
                     continue;
@@ -1742,14 +1747,21 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                     var seedLabel = "\uD83D\uDC64 " + bestSeeds;
                     rTor.language = rTor.language ? (rTor.language + " • " + seedLabel) : seedLabel;
                     rTor._seeds = bestSeeds;
+                    rTor.seeders = bestSeeds;
+                    if (bestPeers !== null) rTor.peers = bestPeers;
                     hasVerifiedPositive = true;
                 } else {
                     rTor._seeds = -1;
                 }
                 var esRankScore = ((totalRaw - ts) / totalRaw) * 60;
-                var seedScore = rTor._seeds > 0
-                    ? Math.min(40, Math.round((Math.log(rTor._seeds + 1) / Math.LN2) * 7.5))
-                    : 8;
+                var seedScore = 8;
+                if (rTor._seeds > 0) {
+                    var baseSeed = Math.min(40, (Math.log(rTor._seeds + 1) / Math.LN2) * 7.5);
+                    var swarmFactor = bestPeers !== null
+                        ? (0.25 + 0.75 * (rTor._seeds / (rTor._seeds + bestPeers)))
+                        : 0.75;
+                    seedScore = Math.min(40, Math.round(baseSeed * swarmFactor));
+                }
                 rTor._combinedScore = esRankScore + seedScore;
                 rTor._origIdx = ts;
                 torrentStreams.push(rTor);
