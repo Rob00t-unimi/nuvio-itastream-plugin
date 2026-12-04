@@ -1794,43 +1794,108 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             entry.accentColor = accentColor;
             if (cardStyle) entry.cardStyle = cardStyle;
 
-            var rawQuality = entry.quality ? String(entry.quality) : "";
-            var resMatch = rawQuality.match(/\b(4K|2160p|1440p|1080p|720p|480p|360p)\b/i)
-                || String(entry.name || "").match(/\b(4K|2160p|1440p|1080p|720p|480p|360p)\b/i);
-            var resLabel = resMatch ? (resMatch[1].toUpperCase() === "2160P" ? "4K" : resMatch[1]) : null;
-            var techMatch = (rawQuality + " " + String(entry.language || "")).match(/\b(HDR10\+|DV|Dolby Vision|HDR|Atmos|HLS)\b/i);
-            var techLabel = techMatch ? (techMatch[1].toUpperCase() === "DOLBY VISION" ? "DV" : techMatch[1]) : null;
+            var rawName = String(entry.name || "");
+            var rawQuality = String(entry.quality || "");
+            var rawSize = String(entry.size || "");
+            var rawLang = String(entry.language || "");
+            var combined = rawName + " " + rawQuality + " " + rawSize + " " + rawLang;
 
-            if (entry.name) {
-                entry.name = String(entry.name)
-                    .replace(/^(?:4K|2160p|1440p|1080p|720p|480p|360p)\s*[•|·-]\s*/i, "")
-                    .replace(/\s*[•|·-]\s*Torrent$/i, "")
-                    .trim();
+            var resMatch = combined.match(/\b(4K|2160p|1440p|1080p|720p|480p|360p)\b/i);
+            var resLabel = resMatch ? (resMatch[1].toUpperCase() === "2160P" ? "4K" : (resMatch[1].toUpperCase() === "4K" ? "4K" : resMatch[1].toLowerCase())) : null;
+            var resTag = null;
+            if (resLabel === "4K") resTag = "UHD";
+            else if (resLabel === "1440p") resTag = "QHD";
+            else if (resLabel === "1080p") resTag = "FHD";
+            else if (resLabel === "720p") resTag = "HD";
+            else if (resLabel === "480p" || resLabel === "360p") resTag = "SD";
+
+            var langTagMatch = rawName.match(/\b(ITA|ENG|SPA|FRE|GER|JPN|MULTI)\b/i)
+                || combined.match(/\b(ITA|ENG|MULTI)\b/i);
+            var langTag = langTagMatch ? langTagMatch[1].toUpperCase() : null;
+
+            var sizeMatch = (rawSize + " " + rawName).match(/(~?\d+(?:[.,]\d+)?\s*(?:GB|MB))/i);
+            var sizeText = sizeMatch ? sizeMatch[1].replace(",", ".") : null;
+
+            var bitrateMatch = combined.match(/(~?\d+(?:[.,]\d+)?)\s*Mbps/i);
+            var bitrateText = bitrateMatch ? (bitrateMatch[1].replace(",", ".") + " Mbps") : null;
+            var bitrateNum = bitrateMatch ? parseFloat(bitrateMatch[1].replace("~", "").replace(",", ".")) : 0;
+
+            if (!sizeText && bitrateNum > 0 && meta && meta.runtime && meta.runtime > 0) {
+                var estGb = (bitrateNum * meta.runtime * 60) / (8 * 1024);
+                sizeText = estGb >= 1 ? ("~" + estGb.toFixed(2) + " GB") : ("~" + Math.round(estGb * 1024) + " MB");
             }
-            if (rawQuality) {
-                entry.quality = rawQuality
-                    .replace(/^(?:4K|2160p|1440p|1080p|720p|480p|360p)\s*[•|·-]\s*/i, "")
-                    .trim();
+
+            var seeders = typeof entry.seeders === "number" ? entry.seeders : null;
+            if (seeders === null) {
+                var seedMatch = combined.match(/(?:\uD83D\uDC64|👤)\s*(\d+)/);
+                if (seedMatch) seeders = parseInt(seedMatch[1], 10);
             }
+
+            var ripMatch = combined.match(/\b(Blu-?Ray\s*Remux|Remux|Blu-?Ray|WEB-DL|WEBRip|HDRip|HDTV|DVDRip)\b/i);
+            var ripTitle = null;
+            if (ripMatch) {
+                var rUp = ripMatch[1].toUpperCase();
+                if (rUp.indexOf("REMUX") >= 0) ripTitle = "Blu-ray Remux";
+                else if (rUp.indexOf("BLU") >= 0) ripTitle = "Blu-ray";
+                else if (rUp === "WEB-DL") ripTitle = "WEB-DL";
+                else if (rUp === "WEBRIP") ripTitle = "WEBRip";
+                else ripTitle = ripMatch[1];
+            }
+
+            var sourceTitle = entry.sourceProvider ? String(entry.sourceProvider) : null;
+            var displayTitle = (sectionId === "torrent" && ripTitle)
+                ? ripTitle
+                : (sourceTitle || ripTitle || rawName
+                    .replace(/^(?:4K|2160p|1440p|1080p|720p|480p|360p)\s*[•|·-]\s*/i, "")
+                    .replace(/(~?\d+(?:[.,]\d+)?\s*(?:GB|MB))\s*[•|·-]?\s*/gi, "")
+                    .replace(/\b(?:ITA|ENG|Torrent)\b/gi, "")
+                    .replace(/[•|·-]+\s*[•|·-]+/g, "•")
+                    .replace(/^[•|·\s-]+|[•|·\s-]+$/g, "")
+                    .trim() || "Stream");
+
+            var audioSubMatch = combined.match(/(Multi-Audio\s*\([^)]+\)|Dual\s*Audio\s*\([^)]+\)|Audio\s+[A-Z/]+)/i);
+            var cleanSubtitle = audioSubMatch ? audioSubMatch[1] : null;
 
             var badges = [];
-            if (isTop) {
-                badges.push({ label: "TOP", icon: "STAR", color: "#F59E0B" });
+            function addBadge(label, icon) {
+                if (!label || badges.length >= 6) return;
+                for (var bi = 0; bi < badges.length; bi++) {
+                    if (badges[bi].label.toLowerCase() === label.toLowerCase()) return;
+                }
+                badges.push({ label: label, icon: icon || "NONE" });
             }
-            if (sectionId === "torrent") {
-                badges.push({ label: "TORRENT", icon: "BOLT", color: "#6366F1" });
-            } else if (sectionId === "http") {
-                badges.push({ label: "HTTP", icon: "GLOBE", color: "#10B981" });
-            }
-            if (resLabel) {
-                badges.push({ label: resLabel, icon: "HD", color: "#3B82F6" });
-            }
-            if (techLabel && badges.length < 3) {
-                badges.push({ label: techLabel, icon: "TAG", color: "#8B5CF6" });
-            }
-            if (badges.length > 0) {
-                entry.badges = badges.slice(0, 3);
-            }
+
+            if (/\bHLS\b/i.test(combined)) addBadge("HLS", "DIRECT");
+            var subMatch = combined.match(/(Multi-Sub\s*\(\d+\)|Sub\s*ITA)/i);
+            if (subMatch) addBadge(subMatch[1], "SUBTITLES");
+            if (/\b10-?bit\b/i.test(combined)) addBadge("10-bit", "NONE");
+            if (/\bHDR10\+/i.test(combined)) addBadge("HDR10+", "HDR");
+            else if (/\bHDR\b/i.test(combined)) addBadge("HDR", "HDR");
+            if (/\b(DV|Dolby\s*Vision)\b/i.test(combined)) addBadge("Dolby Vision", "HDR");
+            if (/\bIMAX\b/i.test(combined)) addBadge("IMAX", "NONE");
+            if (/\b(HEVC|H\.?265|x265)\b/i.test(combined)) addBadge("HEVC", "NONE");
+            else if (/\bAV1\b/i.test(combined)) addBadge("AV1", "NONE");
+            else if (/\b(AVC|H\.?264|x264)\b/i.test(combined)) addBadge("AVC", "NONE");
+            if (/\bAtmos\b/i.test(combined)) addBadge("Dolby Atmos", "AUDIO");
+            else if (/\b(DD\+|E-AC-?3)\b/i.test(combined)) addBadge("Dolby Digital+", "AUDIO");
+            else if (/\b(DD|AC-?3)\b/i.test(combined)) addBadge("Dolby Digital", "AUDIO");
+            if (/\bDTS-HD\s*MA\b/i.test(combined)) addBadge("DTS-HD MA", "AUDIO");
+            else if (/\bDTS:X\b/i.test(combined)) addBadge("DTS:X", "AUDIO");
+            else if (/\bDTS\b/i.test(combined)) addBadge("DTS", "AUDIO");
+
+            entry.name = displayTitle;
+            entry.quality = cleanSubtitle || "";
+            entry.size = "";
+            entry.language = "";
+            entry.cardMeta = {
+                resolution: resLabel,
+                resolutionTag: resTag,
+                languageTag: langTag,
+                sizeText: sizeText,
+                bitrateText: bitrateText,
+                seeders: seeders
+            };
+            entry.badges = badges;
             return entry;
         }
 
