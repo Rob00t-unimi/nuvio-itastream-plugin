@@ -1795,15 +1795,15 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             if (cardStyle) entry.cardStyle = cardStyle;
             var badges = [];
             if (isTop) {
-                badges.push({ text: "TOP", icon: "STAR", color: "#F59E0B" });
+                badges.push({ label: "TOP", icon: "STAR", color: "#F59E0B" });
             }
             if (sectionId === "torrent") {
-                badges.push({ text: "TORRENT", icon: "BOLT", color: "#6366F1" });
+                badges.push({ label: "TORRENT", icon: "BOLT", color: "#6366F1" });
             } else if (sectionId === "http") {
-                badges.push({ text: "HTTP", icon: "GLOBE", color: "#10B981" });
+                badges.push({ label: "HTTP", icon: "GLOBE", color: "#10B981" });
             }
             if (entry.quality && String(entry.quality).trim()) {
-                badges.push({ text: String(entry.quality).trim().slice(0, 12), icon: "TAG" });
+                badges.push({ label: String(entry.quality).trim().slice(0, 12), icon: "TAG" });
             }
             if (badges.length > 0) {
                 entry.badges = badges.slice(0, 3);
@@ -1846,6 +1846,22 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var hName = mode === "http" ? (zwPrefix(hi) + httpStreams[hi].name) : httpStreams[hi].name;
                 finalOutput.push(decorateStreamUi(cloneEntry(httpStreams[hi], "ItaStream", hName), "http", "#10B981", "COMPACT", false));
             }
+        }
+
+        if (mode === "all") {
+            return {
+                streams: finalOutput,
+                presentation: {
+                    sortMode: "PRESERVE_PLUGIN_ORDER",
+                    cardStyle: "DETAILED",
+                    accentColor: "#2563EB",
+                    sections: [
+                        { id: "top", title: "Top", accentColor: "#F59E0B" },
+                        { id: "torrent", title: "Torrent", accentColor: "#6366F1" },
+                        { id: "http", title: "HTTP", accentColor: "#10B981" }
+                    ]
+                }
+            };
         }
 
         return finalOutput;
