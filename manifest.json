@@ -71,9 +71,9 @@
         "cardStyle": "DETAILED",
         "accentColor": "#2563EB",
         "sections": [
-          { "id": "top", "label": "Top" },
-          { "id": "torrent", "label": "Torrent" },
-          { "id": "http", "label": "HTTP" }
+          { "id": "top", "title": "Top", "accentColor": "#F59E0B" },
+          { "id": "torrent", "title": "Torrent", "accentColor": "#6366F1" },
+          { "id": "http", "title": "HTTP", "accentColor": "#10B981" }
         ]
       }
     }
