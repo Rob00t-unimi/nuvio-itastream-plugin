@@ -1,6 +1,6 @@
 {
-  "name": "ItaStream",
-  "version": "1.9.5",
+  "name": "ItaStream (Experimental UI)",
+  "version": "2.0.0-exp.1",
   "description": "Unified NuvioTV plugin providing 3 dedicated tabs (Top, Torrent, HTTP) from Italian direct providers and EasyStreams Addon bridge",
   "author": "Rob00t-unimi",
   "scrapers": [
@@ -11,10 +11,15 @@
       "version": "1.9.5",
       "filename": "providers/itastream_top.js",
       "supportedTypes": ["movie", "tv"],
-      "enabled": true,
+      "enabled": false,
       "contentLanguage": ["it"],
       "formats": ["hls", "mp4", "torrent"],
-      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128"
+      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128",
+      "streamPresentation": {
+        "sortMode": "PRESERVE_PLUGIN_ORDER",
+        "cardStyle": "DETAILED",
+        "accentColor": "#F59E0B"
+      }
     },
     {
       "id": "itastream-torrent",
@@ -23,10 +28,15 @@
       "version": "1.9.5",
       "filename": "providers/itastream_torrent.js",
       "supportedTypes": ["movie", "tv"],
-      "enabled": true,
+      "enabled": false,
       "contentLanguage": ["it"],
       "formats": ["torrent"],
-      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128"
+      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128",
+      "streamPresentation": {
+        "sortMode": "PRESERVE_PLUGIN_ORDER",
+        "cardStyle": "DETAILED",
+        "accentColor": "#6366F1"
+      }
     },
     {
       "id": "itastream-http",
@@ -35,22 +45,37 @@
       "version": "1.9.5",
       "filename": "providers/itastream_http.js",
       "supportedTypes": ["movie", "tv"],
-      "enabled": true,
+      "enabled": false,
       "contentLanguage": ["it"],
       "formats": ["hls", "mp4"],
-      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128"
+      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128",
+      "streamPresentation": {
+        "sortMode": "PRESERVE_PLUGIN_ORDER",
+        "cardStyle": "COMPACT",
+        "accentColor": "#10B981"
+      }
     },
     {
       "id": "stream4me",
-      "name": "ItaStream (Combined)",
-      "description": "Single-tab combined list of Top, Torrent, and HTTP streams",
+      "name": "ItaStream",
+      "description": "Unified single-tab ItaStream with Top, Torrent, and HTTP sections",
       "version": "1.9.5",
       "filename": "providers/stream4me.js",
       "supportedTypes": ["movie", "tv"],
-      "enabled": false,
+      "enabled": true,
       "contentLanguage": ["it"],
       "formats": ["hls", "mp4", "torrent"],
-      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128"
+      "logo": "https://www.google.com/s2/favicons?domain=streamingcommunityz.mov&sz=128",
+      "streamPresentation": {
+        "sortMode": "PRESERVE_PLUGIN_ORDER",
+        "cardStyle": "DETAILED",
+        "accentColor": "#2563EB",
+        "sections": [
+          { "id": "top", "label": "Top" },
+          { "id": "torrent", "label": "Torrent" },
+          { "id": "http", "label": "HTTP" }
+        ]
+      }
     }
   ]
 }

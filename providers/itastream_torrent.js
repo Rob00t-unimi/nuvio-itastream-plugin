@@ -1790,6 +1790,28 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             return out;
         }
 
+        function decorateStreamUi(entry, sectionId, accentColor, cardStyle, isTop) {
+            entry.sectionId = sectionId;
+            entry.accentColor = accentColor;
+            if (cardStyle) entry.cardStyle = cardStyle;
+            var badges = [];
+            if (isTop) {
+                badges.push({ text: "TOP", icon: "STAR", color: "#F59E0B" });
+            }
+            if (sectionId === "torrent") {
+                badges.push({ text: "TORRENT", icon: "BOLT", color: "#6366F1" });
+            } else if (sectionId === "http") {
+                badges.push({ text: "HTTP", icon: "GLOBE", color: "#10B981" });
+            }
+            if (entry.quality && String(entry.quality).trim()) {
+                badges.push({ text: String(entry.quality).trim().slice(0, 12), icon: "TAG" });
+            }
+            if (badges.length > 0) {
+                entry.badges = badges.slice(0, 3);
+            }
+            return entry;
+        }
+
         var finalOutput = [];
 
         if (mode === "top" || mode === "all") {
@@ -1801,11 +1823,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 }
             }
             if (scFirst) {
-                finalOutput.push(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name));
+                finalOutput.push(decorateStreamUi(cloneEntry(scFirst, "ItaStream", zwPrefix(0) + scFirst.name), "top", "#F59E0B", "DETAILED", true));
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
-                finalOutput.push(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name));
+                finalOutput.push(decorateStreamUi(cloneEntry(firstTor, "ItaStream", zwPrefix(1) + firstTor.name), "top", "#F59E0B", "DETAILED", true));
             }
         }
 
@@ -1816,7 +1838,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 var tName = mode === "torrent"
                     ? torrentStreams[ti].name.replace(/\s*•\s*Torrent$/i, "")
                     : torrentStreams[ti].name;
-                finalOutput.push(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName));
+                finalOutput.push(decorateStreamUi(cloneEntry(torrentStreams[ti], "ItaStream", tPrefix + tName), "torrent", "#6366F1", "DETAILED", false));
             }
         }
 
@@ -1825,7 +1847,7 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             var httpIdx = 0;
             for (var hi = 0; hi < httpStreams.length; hi++) {
                 if (mode === "all" && scFirst && httpStreams[hi] === scFirst) continue;
-                finalOutput.push(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + httpIdx) + httpStreams[hi].name));
+                finalOutput.push(decorateStreamUi(cloneEntry(httpStreams[hi], "ItaStream", zwPrefix(httpOffset + httpIdx) + httpStreams[hi].name), "http", "#10B981", "COMPACT", false));
                 httpIdx++;
             }
         }
