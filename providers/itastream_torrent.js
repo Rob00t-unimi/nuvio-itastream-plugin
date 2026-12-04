@@ -1794,6 +1794,26 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             entry.sectionId = sectionId;
             entry.accentColor = accentColor;
             if (cardStyle) entry.cardStyle = cardStyle;
+
+            var rawQuality = entry.quality ? String(entry.quality) : "";
+            var resMatch = rawQuality.match(/\b(4K|2160p|1440p|1080p|720p|480p|360p)\b/i)
+                || String(entry.name || "").match(/\b(4K|2160p|1440p|1080p|720p|480p|360p)\b/i);
+            var resLabel = resMatch ? (resMatch[1].toUpperCase() === "2160P" ? "4K" : resMatch[1]) : null;
+            var techMatch = (rawQuality + " " + String(entry.language || "")).match(/\b(HDR10\+|DV|Dolby Vision|HDR|Atmos|HLS)\b/i);
+            var techLabel = techMatch ? (techMatch[1].toUpperCase() === "DOLBY VISION" ? "DV" : techMatch[1]) : null;
+
+            if (entry.name) {
+                entry.name = String(entry.name)
+                    .replace(/^(?:4K|2160p|1440p|1080p|720p|480p|360p)\s*[•|·-]\s*/i, "")
+                    .replace(/\s*[•|·-]\s*Torrent$/i, "")
+                    .trim();
+            }
+            if (rawQuality) {
+                entry.quality = rawQuality
+                    .replace(/^(?:4K|2160p|1440p|1080p|720p|480p|360p)\s*[•|·-]\s*/i, "")
+                    .trim();
+            }
+
             var badges = [];
             if (isTop) {
                 badges.push({ label: "TOP", icon: "STAR", color: "#F59E0B" });
@@ -1803,8 +1823,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             } else if (sectionId === "http") {
                 badges.push({ label: "HTTP", icon: "GLOBE", color: "#10B981" });
             }
-            if (entry.quality && String(entry.quality).trim()) {
-                badges.push({ label: String(entry.quality).trim().slice(0, 12), icon: "TAG" });
+            if (resLabel) {
+                badges.push({ label: resLabel, icon: "HD", color: "#3B82F6" });
+            }
+            if (techLabel && badges.length < 3) {
+                badges.push({ label: techLabel, icon: "TAG", color: "#8B5CF6" });
             }
             if (badges.length > 0) {
                 entry.badges = badges.slice(0, 3);
