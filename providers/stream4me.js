@@ -14,12 +14,12 @@ var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e1
 var DEFAULT_EASYSTREAMS_URL = "https://easystreams.realbestia.com/eyJzdHJlYW1QcmVmZXJlbmNlIjoidG9ycmVudCIsImRpc2FibGVkUHJvdmlkZXJzIjoidmlkeGdvLGFsdGFkZWZpbml6aW9uZXN0cmVhbWluZyxhbmltZXVuaXR5LHN0cmVhbWluZ2NvbW11bml0eSx2aWRmYXN0LGNpbmVqb3lkdWFsIiwiZWFzeUphY2tMYW5ndWFnZSI6IklUQSxFTkciLCJlYXN5SmFja1NvcnRPcmRlciI6WyJsYW5ndWFnZSIsInJlc29sdXRpb24iLCJxdWFsaXR5IiwiZW5jb2RlIiwiYXVkaW9UYWciLCJhdWRpb0NoYW5uZWwiLCJzaXplIl0sImVhc3lKYWNrUHJlZmVycmVkT3JkZXIiOnsicmVzb2x1dGlvbiI6WyIyMTYwUCIsIjE0NDBQIiwiMTA4MFAiLCI3MjBQIiwiNTc2UCIsIjQ4MFAiLCIzNjBQIiwiMjQwUCIsIlVOS05PV04iXSwicXVhbGl0eSI6WyJCTFVSQVktUkVNVVgiLCJCTFVSQVkiLCJXRUItREwiLCJXRUJSSVAiLCJIRFJJUCIsIkhDLUhELVJJUCIsIkRWRC1SRU1VWCIsIkRWRFJJUCIsIkhEVFYiLCJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVU5LTk9XTiJdLCJhdWRpb1RhZyI6WyJBVE1PUyIsIkREKyIsIkREIiwiRFRTOlgiLCJEVFMtSEQtTUEiLCJEVFMtSEQiLCJEVFMtRVMiLCJEVFMiLCJUUlVFSEQiLCJQQ00iLCJPUFVTIiwiRkxBQyIsIkFBQyIsIkUtQUMtMyIsIkFDLTMiLCJVTktOT1dOIl0sImF1ZGlvQ2hhbm5lbCI6WyI3LjEiLCI2LjEiLCI1LjEiLCIyLjEiLCIyLjAiLCJTVEVSRU8iLCJNT05PIiwiVU5LTk9XTiJdLCJlbmNvZGUiOlsiSEVWQyIsIkgyNjUiLCJYMjY1IiwiQVZDIiwiSDI2NCIsIlgyNjQiLCJBVjEiLCJYVklEIiwiVkMtMSIsIkRJVlgiLCJNUEVHLTQiLCJVTktOT1dOIl19LCJlYXN5SmFja01heFBlclJlc29sdXRpb24iOiI1IiwiZWFzeUphY2tNYXhNb3ZpZVNpemVHYiI6IjQwIiwiZWFzeUphY2tNYXhTZXJpZXNTaXplR2IiOiIxNSIsImVhc3lKYWNrRGlzYWJsZWRSZXNvbHV0aW9ucyI6WyIzNjBQIiwiMjQwUCJdLCJlYXN5SmFja0Rpc2FibGVkUXVhbGl0eVRhZ3MiOlsiQ0FNIiwiVFMiLCJUQyIsIlNDUiJdfQ/manifest.json";
 var EASYSTREAMS_TIMEOUT_MS = 5000;
 var DEFAULT_HOSTS = {
-    streamingcommunity: "https://streamingcommunityz.mov",
+    streamingcommunity: "https://streamingcommunityz.ing",
     vixsrc: "https://vixsrc.to",
     animeunity: "https://animeunity.cx",
     animeworld: "https://www.animeworld.ac",
     animesaturn: "https://www.animesaturn.net",
-    altadefinizionestreaming: "https://altadefinizionestreaming.net",
+    altadefinizionestreaming: "https://altadefinizionestreaming.org",
     scws: "https://vixcloud.cc"
 };
 var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -169,16 +169,25 @@ async function getChannelsConfig() {
         animeworld: DEFAULT_HOSTS.animeworld,
         animesaturn: DEFAULT_HOSTS.animesaturn
     };
-    try {
-        var data = await fetchJson(CHANNELS_JSON_URL);
-        var direct = (data && data.direct) || {};
+    var settledCfg = await Promise.allSettled([
+        fetchJson(CHANNELS_JSON_URL),
+        fetchJson(ADS_DOMAINS_JSON_URL)
+    ]);
+    if (settledCfg[0].status === "fulfilled" && settledCfg[0].value) {
+        var direct = settledCfg[0].value.direct || {};
         if (direct.streamingcommunity) hosts.streamingcommunity = String(direct.streamingcommunity).replace(/\/+$/, "");
         if (direct.vixsrc) hosts.vixsrc = String(direct.vixsrc).replace(/\/+$/, "");
         if (direct.animeunity) hosts.animeunity = String(direct.animeunity).replace(/\/+$/, "");
         if (direct.animeworld) hosts.animeworld = String(direct.animeworld).replace(/\/+$/, "");
         if (direct.animesaturn) hosts.animesaturn = String(direct.animesaturn).replace(/\/+$/, "");
-    } catch (e) {
-        console.warn("[Stream4Me] channels.json fetch failed, using defaults:", e.message || e);
+    }
+    if (settledCfg[1].status === "fulfilled" && settledCfg[1].value) {
+        var dom = settledCfg[1].value;
+        if (dom.sc) hosts.streamingcommunity = String(dom.sc).trim().replace(/\/+$/, "");
+        if (dom.vixsrc) hosts.vixsrc = String(dom.vixsrc).trim().replace(/\/+$/, "");
+        if (dom.au) hosts.animeunity = String(dom.au).trim().replace(/\/+$/, "");
+        if (dom.ADS) hosts.altadefinizionestreaming = String(dom.ADS).trim().replace(/\/+$/, "");
+        if (dom.ADS_COOKIE) hosts.adsCookie = String(dom.ADS_COOKIE).trim();
     }
     return hosts;
 }
@@ -1145,6 +1154,11 @@ async function scrapeAltadefinizioneStreaming(tmdbId, type, season, episode, met
         if (dom && dom.ADS_COOKIE) cookie = String(dom.ADS_COOKIE).trim();
     } catch (e) {}
 
+    var customAdsCookie = (globalThis.SCRAPER_SETTINGS && globalThis.SCRAPER_SETTINGS.adsCookie)
+        ? String(globalThis.SCRAPER_SETTINGS.adsCookie).trim()
+        : "";
+    if (customAdsCookie) cookie = customAdsCookie;
+
     var endpoint = type === "tv"
         ? baseUrl + "/api/player-sources/tv/" + encodeURIComponent(String(tmdbId)) + "/" + season + "/" + episode
         : baseUrl + "/api/player-sources/movie/" + encodeURIComponent(String(tmdbId));
@@ -1895,17 +1909,33 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             else if (/\bDTS:X\b/i.test(combined)) addBadge("DTS:X", "AUDIO");
             else if (/\bDTS\b/i.test(combined)) addBadge("DTS", "AUDIO");
 
+            var isTorrent = !!entry.infoHash || sectionId === "torrent";
+            var transport = isTorrent ? "torrent" : (/\bHLS\b/i.test(combined) || /\.m3u8/i.test(String(entry.url || "")) ? "hls" : "http");
+            var sourceId = normalizeProviderKey(entry.sourceProvider || entry.provider || displayTitle);
+            var peersCount = typeof entry.peers === "number" ? entry.peers : null;
+            var releaseGroupMatch = rawName.match(/-([A-Za-z0-9]{2,16})(?:\s*\[.*\]|\s*$)/);
+            var releaseGroup = releaseGroupMatch ? releaseGroupMatch[1] : null;
+            var bingeGroup = isTorrent
+                ? ("itastream:torrent:" + (releaseGroup ? releaseGroup.toLowerCase() : String(entry.infoHash || "").toLowerCase().slice(0, 12)) + ":" + (resLabel || "any") + ":" + (langTag || "ITA"))
+                : ("itastream:http:" + (sourceId || "direct") + ":" + (langTag || "ITA"));
+
             entry.name = displayTitle;
             entry.quality = cleanSubtitle || "";
             entry.size = "";
             entry.language = "";
+            entry.bingeGroup = bingeGroup;
+            entry.behaviorHints = entry.behaviorHints || {};
+            entry.behaviorHints.bingeGroup = bingeGroup;
             entry.cardMeta = {
                 resolution: resLabel,
                 resolutionTag: resTag,
                 languageTag: langTag,
                 sizeText: sizeText,
                 bitrateText: bitrateText,
-                seeders: seeders
+                seeders: seeders,
+                peers: peersCount,
+                transport: transport,
+                sourceId: sourceId
             };
             entry.badges = badges;
             return entry;
@@ -1921,9 +1951,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         if (mode === "top" || mode === "all") {
-            if (scFirst) {
-                var topScName = mode === "all" ? scFirst.name : (zwPrefix(0) + scFirst.name);
-                finalOutput.push(decorateStreamUi(cloneEntry(scFirst, "ItaStream", topScName), "top", "#F59E0B", "DETAILED", true));
+            var topHttp = scFirst || (httpStreams.length > 0 ? httpStreams[0] : null);
+            if (topHttp) {
+                var topScName = mode === "all" ? topHttp.name : (zwPrefix(0) + topHttp.name);
+                finalOutput.push(decorateStreamUi(cloneEntry(topHttp, "ItaStream", topScName), "top", "#F59E0B", "DETAILED", true));
             }
             if (torrentStreams.length > 0) {
                 var firstTor = torrentStreams[0];
