@@ -14,7 +14,7 @@ var DEFAULT_ADS_COOKIE = "sid=32234dfabd14e587764e84405e75e99856c6bef31c6b1752e1
 var DEFAULT_EASYSTREAMS_URL = "https://easystreams.realbestia.com/eyJzdHJlYW1QcmVmZXJlbmNlIjoidG9ycmVudCIsImRpc2FibGVkUHJvdmlkZXJzIjoidmlkeGdvLGFsdGFkZWZpbml6aW9uZXN0cmVhbWluZyxhbmltZXVuaXR5LHN0cmVhbWluZ2NvbW11bml0eSx2aWRmYXN0LGNpbmVqb3lkdWFsIiwiZWFzeUphY2tMYW5ndWFnZSI6IklUQSxFTkciLCJlYXN5SmFja1NvcnRPcmRlciI6WyJsYW5ndWFnZSIsInJlc29sdXRpb24iLCJxdWFsaXR5IiwiZW5jb2RlIiwiYXVkaW9UYWciLCJhdWRpb0NoYW5uZWwiLCJzaXplIl0sImVhc3lKYWNrUHJlZmVycmVkT3JkZXIiOnsicmVzb2x1dGlvbiI6WyIyMTYwUCIsIjE0NDBQIiwiMTA4MFAiLCI3MjBQIiwiNTc2UCIsIjQ4MFAiLCIzNjBQIiwiMjQwUCIsIlVOS05PV04iXSwicXVhbGl0eSI6WyJCTFVSQVktUkVNVVgiLCJCTFVSQVkiLCJXRUItREwiLCJXRUJSSVAiLCJIRFJJUCIsIkhDLUhELVJJUCIsIkRWRC1SRU1VWCIsIkRWRFJJUCIsIkhEVFYiLCJDQU0iLCJUUyIsIlRDIiwiU0NSIiwiVU5LTk9XTiJdLCJhdWRpb1RhZyI6WyJBVE1PUyIsIkREKyIsIkREIiwiRFRTOlgiLCJEVFMtSEQtTUEiLCJEVFMtSEQiLCJEVFMtRVMiLCJEVFMiLCJUUlVFSEQiLCJQQ00iLCJPUFVTIiwiRkxBQyIsIkFBQyIsIkUtQUMtMyIsIkFDLTMiLCJVTktOT1dOIl0sImF1ZGlvQ2hhbm5lbCI6WyI3LjEiLCI2LjEiLCI1LjEiLCIyLjEiLCIyLjAiLCJTVEVSRU8iLCJNT05PIiwiVU5LTk9XTiJdLCJlbmNvZGUiOlsiSEVWQyIsIkgyNjUiLCJYMjY1IiwiQVZDIiwiSDI2NCIsIlgyNjQiLCJBVjEiLCJYVklEIiwiVkMtMSIsIkRJVlgiLCJNUEVHLTQiLCJVTktOT1dOIl19LCJlYXN5SmFja01heFBlclJlc29sdXRpb24iOiI1IiwiZWFzeUphY2tNYXhNb3ZpZVNpemVHYiI6IjQwIiwiZWFzeUphY2tNYXhTZXJpZXNTaXplR2IiOiIxNSIsImVhc3lKYWNrRGlzYWJsZWRSZXNvbHV0aW9ucyI6WyIzNjBQIiwiMjQwUCJdLCJlYXN5SmFja0Rpc2FibGVkUXVhbGl0eVRhZ3MiOlsiQ0FNIiwiVFMiLCJUQyIsIlNDUiJdfQ/manifest.json";
 var EASYSTREAMS_TIMEOUT_MS = 5000;
 var DEFAULT_HOSTS = {
-    streamingcommunity: "https://streamingcommunityz.ing",
+    streamingcommunity: "https://streamingcommunityz.here",
     vixsrc: "https://vixsrc.to",
     animeunity: "https://animeunity.cx",
     animeworld: "https://www.animeworld.ac",
@@ -650,7 +650,27 @@ async function resolveHosterUrl(embedUrl, refererUrl) {
 
 // --- Provider 1: StreamingCommunity ---
 async function scrapeStreamingCommunity(host, tmdbId, type, season, episode, meta) {
-    var searchHtml = await fetchText(host + "/it/search?q=" + encodeURIComponent(meta.title), { "Referer": host + "/" });
+    var scCandidates = [];
+    var addCand = function(u) {
+        var clean = String(u || "").trim().replace(/\/+$/, "");
+        if (clean && scCandidates.indexOf(clean) === -1) scCandidates.push(clean);
+    };
+    addCand("https://streamingcommunityz.here");
+    addCand(host);
+    addCand("https://streamingcommunityz.mov");
+    var searchHtml = "";
+    for (var ci = 0; ci < scCandidates.length; ci++) {
+        try {
+            var candHost = scCandidates[ci];
+            var html = await fetchText(candHost + "/it/search?q=" + encodeURIComponent(meta.title), { "Referer": candHost + "/" });
+            if (html && html.indexOf("data-page") !== -1) {
+                host = candHost;
+                searchHtml = html;
+                break;
+            }
+        } catch (e) {}
+    }
+    if (!searchHtml) return [];
     var searchPage = extractDataPage(searchHtml);
     var titles = (searchPage && searchPage.props && searchPage.props.titles) || [];
     if ((!titles || titles.length === 0) && meta.originalTitle && meta.originalTitle !== meta.title) {
