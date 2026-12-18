@@ -1,6 +1,6 @@
 {
   "name": "ItaStream (Experimental UI)",
-  "version": "2.0.0-exp.2",
+  "version": "2.0.0-exp.3",
   "description": "Unified NuvioTV plugin providing 3 dedicated tabs (Top, Torrent, HTTP) from Italian direct providers and EasyStreams Addon bridge",
   "author": "Rob00t-unimi",
   "scrapers": [

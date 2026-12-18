@@ -1702,6 +1702,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         }
 
         if (addonData && Array.isArray(addonData.http)) {
+            var addonBestByProvider = {};
+            var addonNoProv = [];
             for (var k = 0; k < addonData.http.length; k++) {
                 var aItem = addonData.http[k];
                 var aUrlKey = String(aItem.url || "").split("?")[0];
@@ -1709,8 +1711,27 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 if (directProviders[aProvKey] || (aUrlKey && seenUrls[aUrlKey])) {
                     continue;
                 }
-                if (aUrlKey) seenUrls[aUrlKey] = true;
-                httpStreams.push(aItem);
+                if (aProvKey) {
+                    var prev = addonBestByProvider[aProvKey];
+                    if (!prev || (aItem.importanceScore || 0) > (prev.importanceScore || 0)) {
+                        addonBestByProvider[aProvKey] = aItem;
+                    }
+                } else {
+                    addonNoProv.push(aItem);
+                }
+            }
+            var dedupAddonKeys = Object.keys(addonBestByProvider);
+            for (var dk = 0; dk < dedupAddonKeys.length; dk++) {
+                var bestItem = addonBestByProvider[dedupAddonKeys[dk]];
+                var bestUrlKey = String(bestItem.url || "").split("?")[0];
+                if (bestUrlKey) seenUrls[bestUrlKey] = true;
+                httpStreams.push(bestItem);
+            }
+            for (var np = 0; np < addonNoProv.length; np++) {
+                var npItem = addonNoProv[np];
+                var npUrlKey = String(npItem.url || "").split("?")[0];
+                if (npUrlKey) seenUrls[npUrlKey] = true;
+                httpStreams.push(npItem);
             }
         }
 
@@ -1767,14 +1788,14 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 } else {
                     rTor._seeds = -1;
                 }
-                var esRankScore = ((totalRaw - ts) / totalRaw) * 60;
-                var seedScore = 8;
+                var esRankScore = ((totalRaw - ts) / totalRaw) * 40;
+                var seedScore = 10;
                 if (rTor._seeds > 0) {
-                    var baseSeed = Math.min(40, (Math.log(rTor._seeds + 1) / Math.LN2) * 7.5);
+                    var baseSeed = Math.min(60, (Math.log(rTor._seeds + 1) / Math.LN2) * 11.0);
                     var swarmFactor = bestPeers !== null
                         ? (0.25 + 0.75 * (rTor._seeds / (rTor._seeds + bestPeers)))
                         : 0.75;
-                    seedScore = Math.min(40, Math.round(baseSeed * swarmFactor));
+                    seedScore = Math.min(60, Math.round(baseSeed * swarmFactor));
                 }
                 rTor._combinedScore = esRankScore + seedScore;
                 rTor._origIdx = ts;
@@ -1915,8 +1936,14 @@ async function getStreams(tmdbId, mediaType, season, episode) {
             var peersCount = typeof entry.peers === "number" ? entry.peers : null;
             var releaseGroupMatch = rawName.match(/-([A-Za-z0-9]{2,16})(?:\s*\[.*\]|\s*$)/);
             var releaseGroup = releaseGroupMatch ? releaseGroupMatch[1] : null;
+            var isSeasonPack = isTorrent && (mediaType === "tv" || mediaType === "series") &&
+                /\b(?:S\d{1,2}(?!E\d)|season\s*\d+|stagione\s*\d+|complete|completa|pack)\b/i.test(rawName) &&
+                !/\bS?\d{0,2}E\d{1,2}\b/i.test(rawName);
+            var hashPrefix = String(entry.infoHash || "").toLowerCase().slice(0, 12);
             var bingeGroup = isTorrent
-                ? ("itastream:torrent:" + (releaseGroup ? releaseGroup.toLowerCase() : String(entry.infoHash || "").toLowerCase().slice(0, 12)) + ":" + (resLabel || "any") + ":" + (langTag || "ITA"))
+                ? (isSeasonPack && hashPrefix
+                    ? ("itastream:torrent:pack:" + hashPrefix)
+                    : ("itastream:torrent:" + (releaseGroup ? releaseGroup.toLowerCase() : hashPrefix) + ":" + (resLabel || "any") + ":" + (langTag || "ITA")))
                 : ("itastream:http:" + (sourceId || "direct") + ":" + (langTag || "ITA"));
 
             entry.name = displayTitle;
@@ -1935,7 +1962,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
                 seeders: seeders,
                 peers: peersCount,
                 transport: transport,
-                sourceId: sourceId
+                sourceId: sourceId,
+                seasonPack: isSeasonPack
             };
             entry.badges = badges;
             return entry;
